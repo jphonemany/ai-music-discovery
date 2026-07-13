@@ -2,6 +2,7 @@ package com.aimusicdiscovery.backend.service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,7 @@ import com.aimusicdiscovery.backend.entity.RecommendationWeights;
 import com.aimusicdiscovery.backend.entity.Track;
 import com.aimusicdiscovery.backend.entity.User;
 import com.aimusicdiscovery.backend.recommendation.RecommendationServiceClient;
+import com.aimusicdiscovery.backend.recommendation.dto.ExplanationRequestDto;
 import com.aimusicdiscovery.backend.recommendation.dto.RankRequest;
 import com.aimusicdiscovery.backend.recommendation.dto.RankResponse;
 import com.aimusicdiscovery.backend.recommendation.dto.RankedCandidateDto;
@@ -44,6 +46,7 @@ public class RecommendationService {
     private final SpotifyTokenService spotifyTokenService;
     private final SpotifyApiClient spotifyApiClient;
     private final RecommendationServiceClient recommendationServiceClient;
+    private final ExplanationValidator explanationValidator;
     private final RecommendationWeightsRepository weightsRepository;
     private final RecommendationRepository recommendationRepository;
     private final ObjectMapper objectMapper;
@@ -53,6 +56,7 @@ public class RecommendationService {
         SpotifyTokenService spotifyTokenService,
         SpotifyApiClient spotifyApiClient,
         RecommendationServiceClient recommendationServiceClient,
+        ExplanationValidator explanationValidator,
         RecommendationWeightsRepository weightsRepository,
         RecommendationRepository recommendationRepository,
         ObjectMapper objectMapper
@@ -61,6 +65,7 @@ public class RecommendationService {
         this.spotifyTokenService = spotifyTokenService;
         this.spotifyApiClient = spotifyApiClient;
         this.recommendationServiceClient = recommendationServiceClient;
+        this.explanationValidator = explanationValidator;
         this.weightsRepository = weightsRepository;
         this.recommendationRepository = recommendationRepository;
         this.objectMapper = objectMapper;
@@ -98,7 +103,7 @@ public class RecommendationService {
             spotifyApiClient.searchTrackByArtist(accessToken, candidate.artist_name())
                 .map(ingestionService::upsertTrack)
                 .ifPresentOrElse(
-                    track -> recommendations.add(toRecommendation(user, track, candidate)),
+                    track -> recommendations.add(toRecommendation(user, track, candidate, knownArtistNames)),
                     () -> log.info("Spotify search returned no track for recommended artist '{}' - skipping candidate",
                         candidate.artist_name()));
         }
@@ -112,7 +117,7 @@ public class RecommendationService {
                 "No recommendation_weights row configured - V4__recommendations.sql should have inserted a default"));
     }
 
-    private Recommendation toRecommendation(User user, Track track, RankedCandidateDto candidate) {
+    private Recommendation toRecommendation(User user, Track track, RankedCandidateDto candidate, List<String> knownArtistNames) {
         Recommendation recommendation = new Recommendation(user, track, Recommendation.Context.GENERAL);
         recommendation.setRecommendationScore(candidate.recommendation_score());
         recommendation.setSimilarityScore(candidate.content_similarity());
@@ -121,7 +126,33 @@ public class RecommendationService {
         recommendation.setRepetitionPenalty(candidate.repetition_penalty());
         recommendation.setConfidenceScore(candidate.confidence_score());
         recommendation.setEvidenceJson(serializeEvidence(candidate));
+        recommendation.setExplanation(resolveExplanation(candidate, knownArtistNames));
         return recommendation;
+    }
+
+    // recommendation-design.md §4: Ollama gets only the evidence, never the
+    // full candidate pool; the backend then validates its output against the
+    // user's known artists before trusting it, falling back to a deterministic
+    // template built from the same evidence when Ollama is unavailable or its
+    // output fails validation. Either way the app never blocks on the LLM.
+    private String resolveExplanation(RankedCandidateDto candidate, List<String> knownArtistNames) {
+        ExplanationRequestDto request = new ExplanationRequestDto(
+            candidate.artist_name(), candidate.matched_seed_artist(), candidate.matched_tags(), candidate.novelty_score());
+        Optional<String> generated = recommendationServiceClient.generateExplanation(request);
+        if (generated.isPresent()
+            && explanationValidator.isSafe(generated.get(), candidate.matched_seed_artist(), knownArtistNames)) {
+            return generated.get();
+        }
+        return templateExplanation(candidate);
+    }
+
+    private String templateExplanation(RankedCandidateDto candidate) {
+        String tags = candidate.matched_tags().isEmpty()
+            ? "similar characteristics"
+            : String.join(", ", candidate.matched_tags());
+        return String.format(
+            "Recommended because you listen to %s, and this track shares %s with a novelty score of %.2f.",
+            candidate.matched_seed_artist(), tags, candidate.novelty_score());
     }
 
     // evidence_json is the single source of truth for explanation generation

@@ -36,7 +36,14 @@ public class Recommendation {
     @JoinColumn(name = "user_id")
     private User user;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    // EAGER: RecommendationDto reads track fields outside the request
+    // transaction (open-in-view is deliberately off, same class of issue as
+    // Artist.genres in Stage 4) - LAZY threw LazyInitializationException the
+    // first time GET /api/recommendations loaded a real persisted row (Stage 7
+    // live verification). Unlike Artist.genres (a collection, needing
+    // @BatchSize to avoid N+1), a @ManyToOne EAGER association is fetched via
+    // a SQL JOIN by default, so no N+1 risk here.
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "track_id")
     private Track track;
 

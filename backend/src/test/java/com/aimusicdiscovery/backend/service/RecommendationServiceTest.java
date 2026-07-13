@@ -52,7 +52,7 @@ class RecommendationServiceTest {
         recommendationRepository = mock(RecommendationRepository.class);
         service = new RecommendationService(
             ingestionService, spotifyTokenService, spotifyApiClient, recommendationServiceClient,
-            weightsRepository, recommendationRepository, new ObjectMapper());
+            new ExplanationValidator(), weightsRepository, recommendationRepository, new ObjectMapper());
 
         user = new User("spotify-user-1");
         user.setId(1L);
@@ -61,6 +61,7 @@ class RecommendationServiceTest {
         when(weightsRepository.findByUser(user)).thenReturn(Optional.empty());
         when(weightsRepository.findByUserIsNull()).thenReturn(Optional.of(defaultWeights()));
         when(recommendationRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(recommendationServiceClient.generateExplanation(any())).thenReturn(Optional.empty());
     }
 
     private RecommendationWeights defaultWeights() {
@@ -154,6 +155,43 @@ class RecommendationServiceTest {
         assertThat(saved.getConfidenceScore()).isEqualTo(0.9);
         assertThat(saved.getContext()).isEqualTo("general");
         assertThat(saved.getEvidenceJson()).contains("\"tasteMatch\":0.6").contains("Seed One").contains("j-pop");
+        assertThat(saved.getExplanation())
+            .isEqualTo("Recommended because you listen to Seed One, and this track shares j-pop, rock with a novelty score of 0.50.");
+    }
+
+    @Test
+    void generate_usesOllamaExplanationWhenAvailableAndSafe() {
+        when(ingestionService.syncTopArtists(user, "medium_term")).thenReturn(List.of(artist("a1", "Seed One")));
+        RankedCandidateDto candidate = candidate("Candidate Artist");
+        when(recommendationServiceClient.rank(any())).thenReturn(new RankResponse(List.of(candidate)));
+        SpotifyTrack spotifyTrack = new SpotifyTrack("t1", "Best Song", List.of(), null, 50, 200000, false, null, null);
+        when(spotifyApiClient.searchTrackByArtist("token", "Candidate Artist")).thenReturn(Optional.of(spotifyTrack));
+        when(ingestionService.upsertTrack(spotifyTrack)).thenReturn(new Track("t1", "Best Song", "Candidate Artist"));
+        when(recommendationServiceClient.generateExplanation(any()))
+            .thenReturn(Optional.of("Because you like Seed One, Candidate Artist has a similar sound."));
+
+        List<Recommendation> result = service.generate(user);
+
+        assertThat(result.get(0).getExplanation()).isEqualTo("Because you like Seed One, Candidate Artist has a similar sound.");
+    }
+
+    @Test
+    void generate_fallsBackToTemplateWhenOllamaExplanationMentionsAnUnrelatedKnownArtist() {
+        when(ingestionService.syncTopArtists(user, "medium_term"))
+            .thenReturn(List.of(artist("a1", "Seed One"), artist("a2", "Other Known Artist")));
+        RankedCandidateDto candidate = candidate("Candidate Artist");
+        when(recommendationServiceClient.rank(any())).thenReturn(new RankResponse(List.of(candidate)));
+        SpotifyTrack spotifyTrack = new SpotifyTrack("t1", "Best Song", List.of(), null, 50, 200000, false, null, null);
+        when(spotifyApiClient.searchTrackByArtist("token", "Candidate Artist")).thenReturn(Optional.of(spotifyTrack));
+        when(ingestionService.upsertTrack(spotifyTrack)).thenReturn(new Track("t1", "Best Song", "Candidate Artist"));
+        // Hallucinated: mentions a different known artist that wasn't the actual match for this candidate.
+        when(recommendationServiceClient.generateExplanation(any()))
+            .thenReturn(Optional.of("Because you like Other Known Artist, Candidate Artist has a similar sound."));
+
+        List<Recommendation> result = service.generate(user);
+
+        assertThat(result.get(0).getExplanation())
+            .isEqualTo("Recommended because you listen to Seed One, and this track shares j-pop, rock with a novelty score of 0.50.");
     }
 
     @Test

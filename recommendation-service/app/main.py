@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
 from app.config import settings
+from app.explanations import ExplanationRequest, ExplanationResponse, generate_explanation
 from app.recommendations import RankRequest, RankResponse, generate_recommendations
 
 app = FastAPI(
@@ -18,3 +19,8 @@ def health() -> dict:
 @app.post("/recommendations/rank")
 async def rank_recommendations(request: RankRequest) -> RankResponse:
     return await generate_recommendations(request)
+
+
+@app.post("/explanations/generate")
+async def generate_explanation_endpoint(request: ExplanationRequest) -> ExplanationResponse:
+    return await generate_explanation(request)

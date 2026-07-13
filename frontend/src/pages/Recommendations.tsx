@@ -12,11 +12,15 @@ function RecommendationCard({ rec }: { rec: Recommendation }) {
       <div className="recommendation-body">
         <div className="entity-title">{rec.track.title}</div>
         <div className="entity-subtitle">{rec.track.artistName}</div>
-        {rec.matchedSeedArtist && (
-          <div className="recommendation-evidence">
-            Because you listen to <strong>{rec.matchedSeedArtist}</strong>
-            {rec.matchedTags.length > 0 && <> · shares {rec.matchedTags.slice(0, 3).join(", ")}</>}
-          </div>
+        {rec.explanation ? (
+          <div className="recommendation-evidence">{rec.explanation}</div>
+        ) : (
+          rec.matchedSeedArtist && (
+            <div className="recommendation-evidence">
+              Because you listen to <strong>{rec.matchedSeedArtist}</strong>
+              {rec.matchedTags.length > 0 && <> · shares {rec.matchedTags.slice(0, 3).join(", ")}</>}
+            </div>
+          )
         )}
         <div className="recommendation-subscores">
           <span>Similarity {scorePercent(rec.similarityScore)}</span>
@@ -67,8 +71,9 @@ export function Recommendations() {
       <h1>Recommendations</h1>
       <p>
         Candidate generation via Last.fm similar-artist expansion, scored by the hybrid formula in
-        docs/recommendation-design.md §3 (Stage 6). A generation pass takes a few seconds - it calls Last.fm and
-        Spotify live.
+        docs/recommendation-design.md §3 (Stage 6), with plain-language explanations from a local Ollama model,
+        hallucination-checked against your known artists (§4, Stage 7). A generation pass calls Last.fm, Spotify,
+        and Ollama live - the first explanation can take longer while the model loads.
       </p>
 
       {error && <p className="auth-error">{error}</p>}
