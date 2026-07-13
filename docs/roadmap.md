@@ -1,6 +1,6 @@
 # Development Roadmap
 
-Status: **Stage 4 complete.** Spotify data ingestion is live end to end against a real account: top artists/tracks (3 ranges), recently played, playlists (list + detail with tracks), pagination, rate-limit handling, deduplication, and genre backfill (with graceful degradation where Spotify blocks it). 50 backend tests pass.
+Status: **Stage 5 complete.** Taste analysis (genre diversity, artist diversity, exploration index, familiarity, discovery rate, listening style) is computed live from real Spotify data and verified against a real account. 70 backend tests pass.
 
 | Stage | Covers | Status |
 |---|---|---|
@@ -8,8 +8,8 @@ Status: **Stage 4 complete.** Spotify data ingestion is live end to end against 
 | 2 | Repo scaffold, Docker Compose, health checks, local env | ✅ Done |
 | 3 | Spotify OAuth (PKCE), token storage/refresh, security tests | ✅ Done |
 | 4 | Spotify data ingestion (profile, top items, recently played, playlists, pagination, rate limits, dedup) | ✅ Done |
-| 5 | Taste analysis (§7 formulas in `recommendation-design.md`), charts | Next |
-| 6 | Recommendation engine (§2-3), unit tests | Not started |
+| 5 | Taste analysis (§7 formulas in `recommendation-design.md`), charts | ✅ Done |
+| 6 | Recommendation engine (§2-3), unit tests | Next |
 | 7 | Explainable recommendations (§4), Ollama integration + fallback | Not started |
 | 8 | NL playlist generation (§5) | Not started |
 | 9 | Save generated playlists to Spotify | Not started |
@@ -59,6 +59,16 @@ Status: **Stage 4 complete.** Spotify data ingestion is live end to end against 
   5. A `mvn -q compile` run followed later by `mvn spring-boot:run` reporting "Nothing to compile" was momentarily suspected of serving stale bytecode. It wasn't (verified by grepping the compiled `.class` file for the new string literal) — the actual causes were #3 and #4 — but a `mvn clean compile` before the final restart removed that variable from the debugging process entirely.
 - Backend test count: 30 → 50 (11 for `SpotifyApiClient` incl. pagination/rate-limit/403-degradation, 4 for `SpotifyIngestionService` dedup logic, 10 for the new controllers).
 
-## Next stage preview (Stage 5)
+## Stage 5 notes
 
-Taste analysis: genre diversity (Shannon entropy), artist concentration (HHI), exploration index, and (once ≥2 snapshots exist) personal discovery rate — the exact formulas already specified in `recommendation-design.md` §7, applied to the real ingested data from Stage 4. This is also where `taste_snapshots` gets its first writer.
+- `V3__taste_snapshots.sql` adds `taste_snapshots`, with a unique `(user_id, snapshot_date)` index — both the automatic capture (`GET /api/taste/profile`, at most once per calendar day) and the explicit one (`POST /api/taste/snapshots`) upsert into today's row rather than creating duplicates.
+- The "what does 'weighted' mean" question left open in Stage 1 is now answered concretely: reciprocal-rank weighting over medium_term top artists (`weight(rank) = (1/rank) / Σ(1/rank_i)`), with each artist's weight split evenly across its genre tags for genre weighting. Documented in `recommendation-design.md` §7 alongside the formulas themselves, not left as a separate decision log.
+- All five formulas (genre diversity, artist diversity, exploration index, familiarity, discovery rate) were unit-tested against hand-computed expected values (e.g. two artists at ranks 1/2 → weights 0.667/0.333 → Shannon entropy 0.918 bits → score 92), not just "does it return *a* number" — 15 new tests in `TasteAnalysisServiceTest`.
+- **A real, confirmed Spotify finding, not a bug**: verified against a real account that Spotify's top-artists/top-tracks endpoints (still functionally available, per Stage 4) now consistently return **zero genre data on every artist and zero popularity data on every track** — the deprecated-field problem noted in `spotify-api-assessment.md` isn't a someday-future removal, it's already happening in practice, even though the request itself succeeds. Genre Diversity Score and Exploration Index correctly report `null` with an explanatory note rather than fabricating a number in this case (verified live, not just unit-tested) — this is the "no fake precision" principle actually firing on a real account, and it's a big part of why Last.fm integration (already planned as the "primary" genre/mood signal, not Spotify) is now load-bearing rather than a nice-to-have for later stages.
+- Listening style label is `null` (not a guess) whenever either of its two inputs (genre diversity, exploration index) is `null` — confirmed live: with both inputs missing, the UI correctly shows "Not enough data yet to determine a listening style" instead of a fabricated label built from only half its inputs.
+- Artist Diversity Score and Familiarity Score don't depend on the deprecated fields at all (rank position and track-identity overlap, respectively) and computed real numbers (92 and 38 in the live test) even while genre/popularity data was entirely absent - a concrete illustration of why the scoring system was designed around several independent signals rather than one.
+- Test count: 50 → 70 (15 for `TasteAnalysisService`, 5 for `TasteController`).
+
+## Next stage preview (Stage 6)
+
+Recommendation engine: candidate generation, content similarity, novelty/diversity scoring, and the hybrid ranking formula from `recommendation-design.md` §2-3. Given Stage 5's finding, initial candidate scoring will need to lean on Last.fm tags/similar-artists more heavily than originally assumed, since Spotify genre/popularity data can no longer be relied on as even a supplementary signal for accounts like the one used for verification.
