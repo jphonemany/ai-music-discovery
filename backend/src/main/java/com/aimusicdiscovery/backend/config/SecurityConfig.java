@@ -7,14 +7,24 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
- * Stage 2 baseline: only the health endpoint is public. Spotify OAuth endpoints
- * and their authenticated-session rules land in Stage 3 and will replace the
- * blanket permitAll below with real route-by-route rules.
+ * Session-cookie auth, not Spring Security's OAuth2Login autoconfig: the
+ * Spotify OAuth dance is implemented by hand in SpotifyOAuthService/AuthController
+ * against our documented /api/auth/* contract, with our own PKCE/state handling
+ * and AES-256-GCM encryption at rest (see docs/security-oauth.md). After a
+ * successful callback, AuthController writes an Authentication (principal =
+ * internal User.id) into the HttpSession via securityContextRepository below;
+ * every other endpoint just requires an authenticated session.
+ *
+ * CSRF is disabled: this API is only ever called by the SPA over CORS with a
+ * locked-down origin list and a SameSite=Lax session cookie, not from a plain
+ * HTML form on another site. See docs/security-oauth.md for the trade-off.
  */
 @Configuration
 public class SecurityConfig {
@@ -23,13 +33,21 @@ public class SecurityConfig {
     private String allowedOrigins;
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityContextRepository securityContextRepository() {
+        return new HttpSessionSecurityContextRepository();
+    }
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository securityContextRepository)
+        throws Exception {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
+            .securityContext(context -> context.securityContextRepository(securityContextRepository))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health", "/actuator/info").permitAll()
-                .anyRequest().permitAll());
+                .requestMatchers("/api/auth/**").permitAll()
+                .anyRequest().authenticated());
         return http.build();
     }
 

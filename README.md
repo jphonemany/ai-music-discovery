@@ -2,9 +2,9 @@
 
 A full-stack app that analyzes a Spotify user's listening history, explains *why* it recommends what it recommends, and builds playlists from natural-language prompts. Portfolio project — see `docs/spotify-api-assessment.md` §4 for the Spotify Developer Policy considerations that shape how this is deployed.
 
-**Status: Stage 2 (Repository & Local Environment) complete.** Auth, data ingestion, and every feature still land in later stages — see `docs/roadmap.md`.
+**Status: Stage 3 (Spotify OAuth) complete.** Login with Spotify works end to end. Data ingestion and every feature still land in later stages — see `docs/roadmap.md`.
 
-## Planning documents (Stage 1 output)
+## Planning & design documents
 
 | Doc | Contents |
 |---|---|
@@ -14,7 +14,8 @@ A full-stack app that analyzes a Spotify user's listening history, explains *why
 | [`docs/data-model.md`](docs/data-model.md) | Entity-relationship design, adjusted from the original suggested schema based on real API constraints. |
 | [`docs/api-contract.md`](docs/api-contract.md) | Draft REST API surface, error envelope, example payloads. |
 | [`docs/recommendation-design.md`](docs/recommendation-design.md) | The actual math: hybrid recommendation formula, taste score formulas, playlist health score formula, clustering approach, hallucination-safe explanation generation. |
-| [`docs/roadmap.md`](docs/roadmap.md) | 14-stage build plan and what changed from the original spec during planning. |
+| [`docs/security-oauth.md`](docs/security-oauth.md) | How the Spotify OAuth (Authorization Code + PKCE) flow actually works: state/PKCE validation, duplicate-callback protection, token encryption, session handling, and every deliberate trade-off. |
+| [`docs/roadmap.md`](docs/roadmap.md) | 14-stage build plan, what changed from the original spec, and per-stage notes on real bugs/gotchas hit along the way. |
 
 ## Technology stack
 
@@ -33,7 +34,7 @@ Spotify deprecated `recommendations`, `audio-features`, and `related-artists` fo
 ```text
 ai-music-discovery/
 ├── frontend/                # React + TS + Vite + React Router + Axios
-├── backend/                 # Spring Boot (Maven): web, security, data-jpa, postgresql, actuator, validation, oauth2-client
+├── backend/                 # Spring Boot (Maven): web, security, data-jpa, postgresql, actuator, validation, flyway
 ├── recommendation-service/  # Python 3.11 + FastAPI + scikit-learn + sentence-transformers + chromadb
 ├── docker-compose.yml       # postgres, chromadb, backend, recommendation-service, frontend, optional ollama profile
 ├── .env.example             # Root-level documented env vars
@@ -45,6 +46,7 @@ ai-music-discovery/
     ├── data-model.md
     ├── api-contract.md
     ├── recommendation-design.md
+    ├── security-oauth.md
     ├── roadmap.md
     └── project-metrics.md   # Added in Stage 13
 ```
@@ -56,16 +58,25 @@ ai-music-discovery/
 ### Option A — Docker Compose (recommended, matches production topology)
 
 ```bash
-cp .env.example .env         # fill in SPOTIFY_CLIENT_ID/SECRET when you reach Stage 3
+cp .env.example .env         # fill in SPOTIFY_CLIENT_ID/SECRET and TOKEN_ENCRYPTION_KEY (see Spotify setup below)
 docker compose up --build
 ```
 
-- Frontend: http://localhost:5173
-- Backend: http://localhost:8080 (health: http://localhost:8080/actuator/health)
+- Frontend: **http://127.0.0.1:5173** (not `localhost:5173` — see Spotify setup below, this isn't optional)
+- Backend: http://127.0.0.1:8080 (health: http://127.0.0.1:8080/actuator/health)
 - Recommendation service: http://localhost:8000 (health: http://localhost:8000/health)
 - ChromaDB: http://localhost:8001
 - Postgres: localhost:5432
 - Ollama (optional): `docker compose --profile ollama up --build` to include it
+
+### Spotify app setup (required for Stage 3+)
+
+1. Create (or reuse) an app at https://developer.spotify.com/dashboard.
+2. In **Settings**, add this exact Redirect URI: `http://127.0.0.1:8080/api/auth/spotify/callback` — Spotify rejects `localhost` for non-HTTPS URIs, it must be the loopback IP literal `127.0.0.1`.
+3. Copy the **Client ID** and **Client Secret** into `.env` (`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`). Never commit `.env`.
+4. Under **User Management**, add your own Spotify account email — required while the app is in Development Mode (≤25 users).
+5. Generate a token-encryption key: `openssl rand -base64 32` → `.env`'s `TOKEN_ENCRYPTION_KEY`.
+6. **Always open the app at `http://127.0.0.1:5173`, never `http://localhost:5173`.** This isn't cosmetic — `localhost` and `127.0.0.1` are different "sites" for cookie purposes, so opening the wrong one makes login appear to fail even though it actually succeeded server-side. Full explanation in `docs/security-oauth.md`.
 
 ### Option B — run each service natively
 
@@ -73,8 +84,12 @@ docker compose up --build
 # Frontend
 cd frontend && cp .env.example .env && npm install && npm run dev
 
-# Backend (needs Postgres running locally, e.g. via `docker compose up postgres`)
-cd backend && mvn spring-boot:run
+# Backend (needs Postgres running locally, e.g. via `docker compose up postgres`).
+# Copying .env into backend/ works because of springboot3-dotenv (see pom.xml) -
+# Spring Boot has no built-in .env support otherwise. The app fails fast at
+# startup if TOKEN_ENCRYPTION_KEY is missing/invalid.
+cd backend && cp ../.env .env
+mvn spring-boot:run
 
 # Recommendation service
 cd recommendation-service
@@ -87,7 +102,7 @@ uvicorn app.main:app --reload
 
 ### Verifying it's wired up
 
-Open http://localhost:5173 — the Dashboard page calls the backend's `/actuator/health` on load and shows a green/red status dot. That round trip (frontend → backend, CORS configured, both booting) is Stage 2's actual deliverable; no business features exist yet.
+Open **http://127.0.0.1:5173** (not `localhost:5173`) — the Dashboard page calls the backend's `/actuator/health` on load and shows a green/red status dot (Stage 2), and an Account section showing "Not signed in" with a **Log in with Spotify** button (Stage 3). Click it — you should land on Spotify's real login page. After logging in with your own Spotify account, you're redirected back to the Dashboard signed in, with a **Log out** button. No other features exist yet.
 
 ## Privacy (expanded in later stages)
 

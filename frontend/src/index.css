@@ -69,4 +69,41 @@ body {
   font-weight: 700;
   border-radius: 999px;
   text-decoration: none;
+  border: none;
+  cursor: pointer;
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+.account-row button {
+  margin-left: auto;
+  padding: 0.5rem 1rem;
+  background: transparent;
+  color: #cfcfe6;
+  border: 1px solid #3a3a45;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.account-row button:hover {
+  border-color: #8b7bff;
+  color: #fff;
+}
+
+.auth-error {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: rgba(255, 92, 92, 0.12);
+  border: 1px solid rgba(255, 92, 92, 0.4);
+  color: #ff8080;
 }

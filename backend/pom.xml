@@ -40,11 +40,28 @@
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-oauth2-client</artifactId>
+			<artifactId>spring-boot-starter-security</artifactId>
 		</dependency>
 		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security</artifactId>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
+		</dependency>
+		<!-- Loads a .env file (KEY=value) from the working directory into the
+		     Spring Environment for local `mvn spring-boot:run` - Spring Boot has
+		     no built-in .env support. No-ops if the file is absent (e.g. in
+		     Docker, where docker-compose injects real env vars directly). Must be
+		     the springboot3-dotenv artifact, not the generic spring-dotenv one -
+		     the latter doesn't carry the Boot 3 auto-configuration registration
+		     and silently does nothing (verified the hard way: real environment
+		     variables still won, .env values were never read). -->
+		<dependency>
+			<groupId>me.paulschwarz</groupId>
+			<artifactId>springboot3-dotenv</artifactId>
+			<version>5.1.0</version>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

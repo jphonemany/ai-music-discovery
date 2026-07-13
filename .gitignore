@@ -32,3 +32,10 @@ Thumbs.db
 
 # Docker
 docker-compose.override.yml
+
+# Dedicated local Postgres data dir (native dev path, alternative to Docker Compose)
+.pgdata-dev/
+.pgdata-dev.log
+
+# Local dev server logs (from running mvn spring-boot:run / npm run dev directly)
+*-dev.log
