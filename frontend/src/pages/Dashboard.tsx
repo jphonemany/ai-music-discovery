@@ -20,7 +20,7 @@ export function Dashboard() {
   return (
     <main className="page">
       <h1>AI Music Discovery & Playlist Analyzer</h1>
-      <p>Stage 3 — Spotify OAuth is live. Taste profile, recommendations, and playlist tools land in later stages.</p>
+      <p>Stage 4 — Spotify data ingestion is live. Taste profile, recommendations, and playlist tools land in later stages.</p>
 
       <section className="status-card">
         <h2>Account</h2>
@@ -34,6 +34,7 @@ export function Dashboard() {
             <p>
               Signed in as <strong>{authStatus.user.displayName ?? authStatus.user.spotifyUserId}</strong>
             </p>
+            <Link to="/library">View your library</Link>
             <button type="button" onClick={handleLogout}>
               Log out
             </button>

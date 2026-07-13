@@ -2,7 +2,7 @@
 
 A full-stack app that analyzes a Spotify user's listening history, explains *why* it recommends what it recommends, and builds playlists from natural-language prompts. Portfolio project — see `docs/spotify-api-assessment.md` §4 for the Spotify Developer Policy considerations that shape how this is deployed.
 
-**Status: Stage 3 (Spotify OAuth) complete.** Login with Spotify works end to end. Data ingestion and every feature still land in later stages — see `docs/roadmap.md`.
+**Status: Stage 4 (Spotify Data Ingestion) complete.** Login, top artists/tracks, recently played, and playlists (with tracks) all work end to end against a real Spotify account. Taste analysis and every recommendation feature still land in later stages — see `docs/roadmap.md`.
 
 ## Planning & design documents
 
@@ -27,7 +27,7 @@ A full-stack app that analyzes a Spotify user's listening history, explains *why
 
 ## Key limitation, up front
 
-Spotify deprecated `recommendations`, `audio-features`, and `related-artists` for new API consumers (verified live against Spotify's docs, see the assessment doc). This project does not use them at all — the recommendation engine, similarity scoring, and clustering are built from Spotify genre/popularity metadata, Last.fm tags/similar-artists, and locally computed embeddings instead. This is documented in detail, not glossed over, because it's the single biggest constraint shaping the whole design.
+Spotify deprecated `recommendations`, `audio-features`, `related-artists`, and (confirmed empirically in Stage 4, not just from docs) the batch `GET /v1/artists?ids=...` lookup for new API consumers. This project does not use them at all — the recommendation engine, similarity scoring, and clustering are built from Spotify genre/popularity metadata (captured only where Spotify still returns it directly, e.g. top-artists), Last.fm tags/similar-artists, and locally computed embeddings instead. This is documented in detail, not glossed over, because it's the single biggest constraint shaping the whole design.
 
 ## Directory structure
 
@@ -102,7 +102,9 @@ uvicorn app.main:app --reload
 
 ### Verifying it's wired up
 
-Open **http://127.0.0.1:5173** (not `localhost:5173`) — the Dashboard page calls the backend's `/actuator/health` on load and shows a green/red status dot (Stage 2), and an Account section showing "Not signed in" with a **Log in with Spotify** button (Stage 3). Click it — you should land on Spotify's real login page. After logging in with your own Spotify account, you're redirected back to the Dashboard signed in, with a **Log out** button. No other features exist yet.
+Open **http://127.0.0.1:5173** (not `localhost:5173`) — the Dashboard page calls the backend's `/actuator/health` on load and shows a green/red status dot (Stage 2), and an Account section showing "Not signed in" with a **Log in with Spotify** button (Stage 3). Click it — you should land on Spotify's real login page. After logging in with your own Spotify account, you're redirected back to the Dashboard signed in, with a **Log out** button and a **View your library** link. Click through to `/library` (Stage 4) to see your real top artists/tracks (per time range), recently played, and playlists (click one to see its tracks) — all pulled live from Spotify and persisted locally.
+
+**Note on sessions:** sessions are in-memory (a deliberate Stage 3 trade-off for a single-instance dev deployment, see `docs/security-oauth.md`), so restarting the backend logs you out — you'll need to log in again after any restart.
 
 ## Privacy (expanded in later stages)
 

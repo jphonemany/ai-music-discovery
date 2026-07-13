@@ -3,6 +3,8 @@ package com.aimusicdiscovery.backend.service;
 import java.time.Instant;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -27,6 +29,8 @@ import com.aimusicdiscovery.backend.web.error.ApiException;
  */
 @Service
 public class SpotifyOAuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(SpotifyOAuthService.class);
 
     private final SpotifyProperties spotifyProperties;
     private final OAuthStateStore stateStore;
@@ -86,6 +90,7 @@ public class SpotifyOAuthService {
         }
 
         SpotifyTokenResponse tokenResponse = spotifyAuthClient.exchangeCodeForTokens(code, codeVerifier);
+        log.info("Spotify granted scopes: {}", tokenResponse.scope());
         SpotifyProfileResponse profile = spotifyAuthClient.fetchProfile(tokenResponse.accessToken());
 
         User user = userRepository.findBySpotifyUserId(profile.id())

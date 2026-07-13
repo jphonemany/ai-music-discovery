@@ -14,9 +14,18 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiError> handleApiException(ApiException ex) {
-        // 4xx ApiExceptions (invalid state, bad request, etc.) are expected
-        // client-facing outcomes, not bugs - log at debug, not error/warn.
-        log.debug("Handled API exception: {} {}", ex.getCode(), ex.getMessage());
+        // Client errors (4xx - invalid state, validation, not-found) are
+        // expected outcomes and logged at INFO for visibility without alarm.
+        // Upstream/server-side failures (5xx, e.g. Spotify itself erroring)
+        // are logged at WARN since they indicate something worth a look.
+        boolean noteworthy = ex.getStatus().is5xxServerError() || "SPOTIFY_UPSTREAM_ERROR".equals(ex.getCode());
+        if (noteworthy) {
+            // Full stack trace so this can be traced back to the exact calling
+            // code, not just the message - upstream failures are worth that.
+            log.warn("Handled API exception: {} {}", ex.getCode(), ex.getMessage(), ex);
+        } else {
+            log.info("Handled API exception: {} {}", ex.getCode(), ex.getMessage());
+        }
         ApiError body = ApiError.of(ex.getStatus().value(), ex.getCode(), ex.getMessage(), ex.getRetryAfterSeconds());
         return ResponseEntity.status(ex.getStatus()).body(body);
     }

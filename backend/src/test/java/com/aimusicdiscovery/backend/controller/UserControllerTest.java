@@ -6,8 +6,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,8 +20,12 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.aimusicdiscovery.backend.config.SecurityConfig;
+import com.aimusicdiscovery.backend.entity.Artist;
+import com.aimusicdiscovery.backend.entity.ListeningEvent;
+import com.aimusicdiscovery.backend.entity.Track;
 import com.aimusicdiscovery.backend.entity.User;
-import com.aimusicdiscovery.backend.repository.UserRepository;
+import com.aimusicdiscovery.backend.security.CurrentUserService;
+import com.aimusicdiscovery.backend.service.SpotifyIngestionService;
 
 @WebMvcTest(controllers = UserController.class)
 @org.springframework.context.annotation.Import(SecurityConfig.class)
@@ -34,7 +38,13 @@ class UserControllerTest {
     private MockMvc mockMvc;
 
     @MockBean
-    private UserRepository userRepository;
+    private CurrentUserService currentUserService;
+
+    @MockBean
+    private SpotifyIngestionService ingestionService;
+
+    private static final Authentication AUTH = new UsernamePasswordAuthenticationToken(
+        3L, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
 
     @Test
     void me_withoutSession_isRejected() throws Exception {
@@ -47,14 +57,64 @@ class UserControllerTest {
         User user = new User("spotify-user-3");
         user.setId(3L);
         user.setDisplayName("Authenticated User");
-        when(userRepository.findById(3L)).thenReturn(Optional.of(user));
+        when(currentUserService.require()).thenReturn(user);
 
-        Authentication auth = new UsernamePasswordAuthenticationToken(
-            3L, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
-
-        mockMvc.perform(get("/api/users/me").with(authentication(auth)))
+        mockMvc.perform(get("/api/users/me").with(authentication(AUTH)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.displayName").value("Authenticated User"))
             .andExpect(jsonPath("$.spotifyUserId").value("spotify-user-3"));
+    }
+
+    @Test
+    void topArtists_withValidRange_returnsArtists() throws Exception {
+        User user = new User("spotify-user-3");
+        user.setId(3L);
+        when(currentUserService.require()).thenReturn(user);
+        Artist artist = new Artist("a1", "Test Artist");
+        when(ingestionService.syncTopArtists(user, "short_term")).thenReturn(List.of(artist));
+
+        mockMvc.perform(get("/api/users/me/top-artists").param("range", "short_term").with(authentication(AUTH)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].name").value("Test Artist"));
+    }
+
+    @Test
+    void topArtists_withInvalidRange_returnsValidationError() throws Exception {
+        User user = new User("spotify-user-3");
+        user.setId(3L);
+        when(currentUserService.require()).thenReturn(user);
+
+        mockMvc.perform(get("/api/users/me/top-artists").param("range", "not-a-real-range").with(authentication(AUTH)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void topTracks_defaultsToMediumTermWhenRangeOmitted() throws Exception {
+        User user = new User("spotify-user-3");
+        user.setId(3L);
+        when(currentUserService.require()).thenReturn(user);
+        Track track = new Track("t1", "Test Track", "Test Artist");
+        when(ingestionService.syncTopTracks(user, "medium_term")).thenReturn(List.of(track));
+
+        mockMvc.perform(get("/api/users/me/top-tracks").with(authentication(AUTH)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].title").value("Test Track"));
+    }
+
+    @Test
+    void recentlyPlayed_returnsTrackAndPlayedAt() throws Exception {
+        User user = new User("spotify-user-3");
+        user.setId(3L);
+        when(currentUserService.require()).thenReturn(user);
+        Track track = new Track("t1", "Recent Track", "Recent Artist");
+        Instant playedAt = Instant.parse("2026-07-13T01:00:00Z");
+        ListeningEvent event = new ListeningEvent(user, track, playedAt, ListeningEvent.Source.RECENTLY_PLAYED);
+        when(ingestionService.syncRecentlyPlayed(user)).thenReturn(List.of(event));
+
+        mockMvc.perform(get("/api/users/me/recently-played").with(authentication(AUTH)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].track.title").value("Recent Track"))
+            .andExpect(jsonPath("$[0].playedAt").exists());
     }
 }

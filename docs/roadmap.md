@@ -1,14 +1,14 @@
 # Development Roadmap
 
-Status: **Stage 3 complete.** Spotify OAuth (Authorization Code + PKCE) is live: login, callback, encrypted token storage, refresh with rotation handling, session-based auth, and logout. 30 backend tests pass; the full redirect chain was verified live through to Spotify's actual login page.
+Status: **Stage 4 complete.** Spotify data ingestion is live end to end against a real account: top artists/tracks (3 ranges), recently played, playlists (list + detail with tracks), pagination, rate-limit handling, deduplication, and genre backfill (with graceful degradation where Spotify blocks it). 50 backend tests pass.
 
 | Stage | Covers | Status |
 |---|---|---|
 | 1 | Planning & architecture | ✅ Done |
 | 2 | Repo scaffold, Docker Compose, health checks, local env | ✅ Done |
 | 3 | Spotify OAuth (PKCE), token storage/refresh, security tests | ✅ Done |
-| 4 | Spotify data ingestion (profile, top items, recently played, playlists, pagination, rate limits, dedup) | Next |
-| 5 | Taste analysis (§7 formulas in `recommendation-design.md`), charts | Not started |
+| 4 | Spotify data ingestion (profile, top items, recently played, playlists, pagination, rate limits, dedup) | ✅ Done |
+| 5 | Taste analysis (§7 formulas in `recommendation-design.md`), charts | Next |
 | 6 | Recommendation engine (§2-3), unit tests | Not started |
 | 7 | Explainable recommendations (§4), Ollama integration + fallback | Not started |
 | 8 | NL playlist generation (§5) | Not started |
@@ -47,6 +47,18 @@ Status: **Stage 3 complete.** Spotify OAuth (Authorization Code + PKCE) is live:
 - The generic Spring Initializr `BackendApplicationTests` (`@SpringBootTest` context-load smoke test) was deleted — it required a live Postgres connection with no Testcontainers setup, tested nothing meaningful, and would have failed in CI. Real full-context integration tests belong in Stage 13 alongside the rest of the test-infrastructure work.
 - A real Spotify login, with the project owner's own account, was completed successfully as the final verification step (only they could do that part — entering Spotify credentials isn't something this agent does).
 
-## Next stage preview (Stage 4)
+## Stage 4 notes
 
-Spotify data ingestion: profile retrieval, top artists/tracks (3 time ranges), recently played, saved tracks, playlists — with pagination, rate-limit handling, metadata persistence, and deduplication. This is where `SpotifyTokenService.getValidAccessToken()` (built in Stage 3 but unused until now) gets its first real caller.
+- `V2__ingestion_schema.sql` adds `genres`, `artists`, `artist_genres`, `tracks`, `listening_events`, `playlists`, `playlist_tracks`. `listening_events` uses two different dedup strategies depending on `source`: `recently_played` rows dedupe on Spotify's own precise `played_at` timestamp (a real play is a real play); `top_*` rows are treated as "still in your top list as of this sync" and updated in place (one row per user/track/source) rather than accumulating — see the class comment on `ListeningEvent.Source`.
+- `SpotifyApiClient` follows pagination for playlists and playlist tracks (both can genuinely be deep for a real user), but fetches top-artists/top-tracks as a single bounded page (Spotify's top-50 is already the meaningful signal; deeper pagination there wasn't worth the complexity). 429 responses are retried once if `Retry-After` is short, else surfaced as the documented `SPOTIFY_RATE_LIMITED` error.
+- **Real bugs found via a real account, not just `mvn test` passing** (five, worth being honest about since this stage's debugging took far longer than the implementation):
+  1. `Artist.genres` is a lazy `@ManyToMany` collection; converting `Artist → ArtistDto` happens in the controller, outside the transaction (`open-in-view: false`, a deliberate Stage 3 choice) — threw `LazyInitializationException` on the very first real request. Fixed by making `genres` `FetchType.EAGER` with `@BatchSize(20)` to avoid N+1 across a page of artists.
+  2. A misdiagnosis worth recording precisely because it looked so plausible: `/me/top/artists` and `/me/top/tracks` returned 403, and it was tempting to conclude Spotify was blocking new apps from those endpoints entirely (matching the pattern from `recommendations`/`audio-features`/`related-artists` in Stage 1). That was wrong. `SpotifyApiClient` was given a "403 on top-items → treat as no data yet, return empty" fallback (kept, since it's a real and separately-documented Spotify behavior for accounts with no listening-affinity data — verified via `/me/playlists` and `/me/player/recently-played` both succeeding while top-items 403'd on the same token) - but it wasn't the actual bug.
+  3. **The actual bug**: `GET /v1/artists?ids=...` (Get Several Artists, used to backfill genre data for artists only seen via a track's simplified artist reference) is marked "Deprecated" in Spotify's live docs *and* is now actively blocked (403) — a materially different finding from `/v1/artists/{id}` (single-artist), which is deprecated but still returns real data. This was only found by adding full stack-trace logging to a supposedly-4xx exception path and reading exactly which method threw. Fixed by catching 403 per-batch in `getArtistsByIds` and skipping that batch (logged at INFO) rather than failing the whole sync — consistent with genre data always being documented as a *supplementary* Spotify signal, not the primary one (Last.fm carries that role; see `spotify-api-assessment.md`).
+  4. Diagnosing #3 was repeatedly confused by **session loss on every backend restart** (in-memory `HttpSession`, a Stage 3 trade-off) — several "still broken" reports back from the project owner turned out to be an unauthenticated request (plain `403` with an empty body, Spring Security's default rejection) rather than a real re-test of the fix. Resolved by explicitly confirming a fresh login (checking for the `SessionIdGeneratorBase` / "Spotify granted scopes" log lines) before trusting any subsequent test result.
+  5. A `mvn -q compile` run followed later by `mvn spring-boot:run` reporting "Nothing to compile" was momentarily suspected of serving stale bytecode. It wasn't (verified by grepping the compiled `.class` file for the new string literal) — the actual causes were #3 and #4 — but a `mvn clean compile` before the final restart removed that variable from the debugging process entirely.
+- Backend test count: 30 → 50 (11 for `SpotifyApiClient` incl. pagination/rate-limit/403-degradation, 4 for `SpotifyIngestionService` dedup logic, 10 for the new controllers).
+
+## Next stage preview (Stage 5)
+
+Taste analysis: genre diversity (Shannon entropy), artist concentration (HHI), exploration index, and (once ≥2 snapshots exist) personal discovery rate — the exact formulas already specified in `recommendation-design.md` §7, applied to the real ingested data from Stage 4. This is also where `taste_snapshots` gets its first writer.
