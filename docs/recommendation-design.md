@@ -1,0 +1,103 @@
+# Recommendation & Analysis System Design
+
+Every formula below is the actual formula that will ship — none of this is placeholder. Weights are named constants sourced from `recommendation_weights` (global default row, optionally overridden per user), never inlined magic numbers.
+
+## 1. Signals actually available (post API-assessment)
+
+| Signal | Source | Notes |
+|---|---|---|
+| Genre tags | Spotify `artists.genres` (supplementary) + Last.fm `artist.getTopTags` (primary) | Combined, deduped multiset per artist. |
+| Mood/style tags | Last.fm `track.getTopTags` / `artist.getTopTags` | Replaces Spotify audio-features for mood/energy heuristics. |
+| Popularity | Spotify track/artist `popularity` (0-100) | Still returned today; used for mainstream/niche and novelty scoring. |
+| Similar artists | Last.fm `artist.getSimilar` | Replaces Spotify's deprecated related-artists. |
+| User library adjacency | User's own saved tracks + playlists (Spotify) | Substitutes for cross-user collaborative filtering (not available — see API assessment §6). |
+| Semantic similarity | Sentence-transformer embeddings of `name + genres + tags + description`, indexed in ChromaDB | Powers "similar to X but calmer" style requests and NL prompt matching. |
+| User feedback | `recommendation_feedback` table | Adjusts weights and candidate filtering over time (Stage 11). |
+
+## 2. Feature vector (per artist/track, used for both ranking and clustering)
+
+```
+vector = concat(
+  genre_multi_hot,          # over the corpus's observed genre vocabulary
+  tag_weighted_vector,      # Last.fm tag -> weight, same vocabulary treatment
+  normalized_popularity,    # popularity / 100
+  embedding_vector          # sentence-transformer output, e.g. 384-dim for MiniLM
+)
+```
+Genre/tag vocabularies are built from the corpus actually observed for a given user (their library + candidate pool), not a fixed global taxonomy, so the vector stays meaningful at the data volumes a single-user app will realistically have.
+
+## 3. Hybrid recommendation score
+
+```
+recommendationScore =
+    similarityWeight   * contentSimilarity
+  + tasteWeight         * userPreferenceMatch
+  + discoveryWeight     * noveltyScore
+  + popularityWeight    * popularityScore
+  - repetitionWeight    * artistRepetitionPenalty
+```
+
+Default weights (stored in `recommendation_weights`, global row, editable without a redeploy): `similarityWeight=0.35`, `tasteWeight=0.30`, `discoveryWeight=0.15`, `popularityWeight=0.10`, `repetitionWeight=0.10`. These sum to 1.0 across the four additive terms (the penalty is subtractive and not part of that sum) — a deliberate, documented starting point, not derived from data yet; Stage 11's feedback loop is what tunes them per user over time.
+
+Component definitions:
+- **contentSimilarity** = cosine similarity between the candidate's feature vector and the centroid of the user's top-N (e.g. top 20) artist/track vectors. Range [0,1] after clamping negative cosine to 0.
+- **userPreferenceMatch** = weighted overlap between the candidate's genre/tag set and the user's genre/tag frequency distribution (from their listening history), i.e. `Σ candidate_tag_weight * user_tag_frequency[tag]`, normalized to [0,1] by dividing by the maximum possible score in the current candidate batch.
+- **noveltyScore** = `1 - familiarityScore(candidate_artist)`, where `familiarityScore` = 1 if the artist is already in the user's top artists/saved tracks, else a decay based on how "adjacent" the candidate is to known artists via Last.fm similarity depth (1 hop = 0.5, 2 hops = 0.75, unconnected = 1.0 novelty). This directly implements "find music outside my usual genres without making the recommendations feel random" — novelty is capped by adjacency, not random.
+- **popularityScore** = `1 - abs(candidate_popularity - user_avg_top_popularity) / 100`, i.e. reward candidates near the user's own typical popularity band rather than just favoring globally popular tracks — avoids the generic "just recommend famous stuff" failure mode.
+- **artistRepetitionPenalty** = fraction of already-selected candidates in the current batch that share the candidate's primary artist, applied during greedy re-ranking (not just a static per-artist number) so a session doesn't return five tracks by the same artist even if that artist scores highest individually.
+
+## 4. Explanation generation (hallucination-safe)
+
+1. The ranking step above already produces **evidence**, not prose: matched artists, matched genres/tags, the four component scores, and a `confidenceScore` (defined as the normalized margin between this candidate's score and the batch's median score — a low-confidence pick is one that barely made the cut).
+2. That evidence is serialized as the `evidence_json` stored on the `recommendations` row — this is the single source of truth.
+3. Prose generation (optional, via Ollama) receives **only** that evidence as its prompt context and is explicitly instructed to reference only entities present in it. The backend validates the output post-hoc: every artist/genre name mentioned in the generated text must appear in the evidence payload, or the app falls back to a deterministic template (e.g. `"Recommended because you listen to {matchedArtists}, and this track shares {matchedGenres} with a novelty score of {noveltyScore}."`). This satisfies "do not allow the LLM to invent musical characteristics that are not present in the retrieved data" mechanically, not just as a prompt instruction.
+4. If Ollama is not running, the template path is used directly — the app never blocks on the LLM being available.
+
+## 5. Natural-language playlist prompt parsing
+
+Two-tier, matching the "no paid API required" constraint:
+1. **Preferred:** Ollama produces the structured JSON (mood/energy/genres/vocalPreference/noveltyLevel/familiarityLevel) from the free-text prompt, validated against a strict schema (reject/retry once on invalid JSON, then fall back to tier 2).
+2. **Fallback:** a lexicon + embedding classifier — map known mood/energy keywords via a small curated lexicon (e.g. "rainy", "calm" → reflective/low-energy), and for anything not in the lexicon, embed the prompt and nearest-match it against embedded genre/tag/mood descriptors already indexed in ChromaDB. This keeps prompt parsing functional with zero external LLM dependency, at reduced nuance.
+
+Once structured, preferences map to filters/re-weighting on the same ranking pipeline from §3 (e.g. `vocalPreference: "soft vocals"` filters/boosts candidates whose tag set includes matching Last.fm tags; `noveltyLevel`/`familiarityLevel` directly override `discoveryWeight` for that generation request).
+
+## 6. Clustering ("Taste Clustering")
+
+- Feature vectors: same construction as §2, over the user's top-N artists (N configurable, minimum enforced — see below).
+- Algorithm: K-means (k selected by silhouette score over a small candidate range, e.g. k=2..6) as the default; falls back to agglomerative/hierarchical clustering if K-means silhouette is poor (< 0.25) since hierarchical can do better on small, non-spherical sets.
+- **Minimum data gate:** clustering is only run if the user has at least 15-20 distinct artists with at least one genre/tag each; below that, the endpoint returns `INSUFFICIENT_DATA_FOR_CLUSTERING` rather than forcing a meaningless 2-cluster split on 6 artists. This is the concrete implementation of "avoid forcing clusters when the data is insufficient."
+- Cluster labeling: for each cluster, take the top 2-3 most frequent genre/tag terms weighted by TF-within-cluster vs. TF-across-corpus (a simple TF-IDF-like emphasis), and template a label like `"{modifier} {dominant genre}"` (e.g. "Emotional J-Rock") — generated from actual cluster statistics, never hardcoded per user.
+
+## 7. Taste scores — exact formulas
+
+- **Genre Diversity Score (0-100):** normalized Shannon entropy over the user's weighted genre distribution. `H = -Σ p_i * log2(p_i)`; `H_max = log2(N)` where `N` = distinct genres observed. `score = round(100 * H / H_max)`. If `N ≤ 1`, score = 0 (no diversity possible), not undefined.
+- **Artist Diversity Score (0-100):** `100 * (1 - HHI)` where `HHI = Σ (share_i)²` (Herfindahl-Hirschman Index) over each artist's share of the user's weighted plays. High concentration → low score.
+- **Exploration Index (0-100, computable from day one):** `100 - average(popularity of top tracks/artists)` — how far the user's taste sits from mainstream, using Spotify's still-available `popularity` field. Explicitly labeled as a mainstream-vs-niche measure, not a "you discovered something new" measure.
+- **Personal Discovery Rate (0-100, requires ≥2 taste snapshots):** `100 * (new_unique_artists_this_period / total_unique_artists_this_period)`, comparing consecutive snapshots. Returns `null` + an explanatory note (see API contract example) when only one snapshot exists — this is the "no fake precision" rule applied directly, since it is mathematically undefined without a prior baseline.
+- **Familiarity/Repeat-Listening Score (0-100):** `100 * (recently_played_tracks_already_in_top_list / total_recently_played_sampled)`.
+- **Listening style label:** a small deterministic rule table over the above four/five scores (e.g. `genreDiversity < 40 AND explorationIndex < 40 → "Focused genre listener"`; thresholds documented alongside the rule table in code, not left implicit) — not LLM-generated, since it's a direct function of already-computed numbers.
+
+## 8. Playlist health score
+
+```
+healthScore =
+    w_genre  * genreConsistency
+  + w_artist * (1 - artistRepetitionHHI)
+  + w_pop    * popularityBalance
+  + w_dup    * (1 - duplicateRate)
+  + w_disc   * discoveryBalance
+```
+Default weights: `w_genre=0.25, w_artist=0.25, w_pop=0.15, w_dup=0.20, w_disc=0.15` (sum to 1.0, same "documented, configurable" treatment as §3).
+
+- **genreConsistency:** normalized entropy of the playlist's genre distribution, but scored against a *target band* rather than "more entropy = better" — a playlist that is 100% one genre scores low (no thematic breadth), and a playlist where every track is a different genre also scores low (no coherence); the score peaks when the top 2-3 genres cover roughly 60-80% of tracks. Implemented as a triangular scoring function around that band, documented with the exact band constants in the Python service's config.
+- **artistRepetitionHHI:** same Herfindahl calculation as §7, applied to the playlist's artist distribution.
+- **popularityBalance:** `1 - (stddev(track popularity) / 50)`, clamped to [0,1] — rewards playlists with a reasonably consistent popularity band over wildly erratic ones (extremely obscure track next to a top-40 hit, repeatedly), since that's a common "feels inconsistent" complaint in the target use case.
+- **duplicateRate:** fraction of tracks flagged as duplicate/near-duplicate. Exact duplicates by `spotify_track_id`; near-duplicates by embedding cosine similarity above a threshold (e.g. 0.97) between two tracks' feature vectors *and* matching primary artist (guards against false positives between unrelated songs that merely share generic tags).
+- **discoveryBalance:** same triangular-band idea as genre consistency, applied to the mix of familiar (in user's top/saved) vs. unfamiliar tracks in the playlist — peaks around a configurable target ratio (default 60% familiar / 40% new) rather than rewarding either extreme.
+
+Strengths/weaknesses/suggestions in the report are generated by thresholding each sub-score against documented cutoffs (e.g. `artistRepetitionHHI` implying "38% of tracks come from three artists" is a direct readout of the underlying distribution, not a separate invented number) — every sentence in a playlist report traces back to a specific computed value.
+
+## 9. What's deferred to later stages (not designed in detail yet)
+
+- Exact Stage 11 feedback→weight-adjustment update rule (will document the specific increment/decay function then, alongside its tests).
+- Redis vs. application-level caching decision — deferred to Stage 13 per the original plan, once there's a real before/after number to justify it.
