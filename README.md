@@ -2,7 +2,7 @@
 
 A full-stack app that analyzes a Spotify user's listening history, explains *why* it recommends what it recommends, and builds playlists from natural-language prompts. Portfolio project — see `docs/spotify-api-assessment.md` §4 for the Spotify Developer Policy considerations that shape how this is deployed.
 
-**Status: Stage 5 (Taste Analysis) complete.** Login, data ingestion, and a live "Taste DNA" profile (genre/artist diversity, exploration index, familiarity, discovery rate, listening style) all work end to end against a real Spotify account. Recommendations and playlist tools still land in later stages — see `docs/roadmap.md`.
+**Status: Stage 6 (Recommendation Engine) complete.** Login, data ingestion, a live "Taste DNA" profile, and now a Last.fm-powered recommendation feed (candidate generation, hybrid scoring, Spotify track resolution) all work end to end against a real Spotify account. Explanations, NL playlist generation, and playlist analysis still land in later stages — see `docs/roadmap.md`.
 
 ## Planning & design documents
 

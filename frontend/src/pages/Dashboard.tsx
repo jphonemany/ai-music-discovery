@@ -20,7 +20,7 @@ export function Dashboard() {
   return (
     <main className="page">
       <h1>AI Music Discovery & Playlist Analyzer</h1>
-      <p>Stage 5 — Taste analysis is live. Recommendations and playlist tools land in later stages.</p>
+      <p>Stage 6 — Taste analysis and recommendations are live. Explanations and playlist tools land in later stages.</p>
 
       <section className="status-card">
         <h2>Account</h2>

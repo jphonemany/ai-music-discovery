@@ -1,6 +1,6 @@
 # Development Roadmap
 
-Status: **Stage 5 complete.** Taste analysis (genre diversity, artist diversity, exploration index, familiarity, discovery rate, listening style) is computed live from real Spotify data and verified against a real account. 70 backend tests pass.
+Status: **Stage 6 complete.** Recommendation engine (Last.fm candidate generation, hybrid scoring, Spotify track resolution) is live end to end against a real Spotify account. 81 backend tests + 38 Python tests pass.
 
 | Stage | Covers | Status |
 |---|---|---|
@@ -9,8 +9,8 @@ Status: **Stage 5 complete.** Taste analysis (genre diversity, artist diversity,
 | 3 | Spotify OAuth (PKCE), token storage/refresh, security tests | ✅ Done |
 | 4 | Spotify data ingestion (profile, top items, recently played, playlists, pagination, rate limits, dedup) | ✅ Done |
 | 5 | Taste analysis (§7 formulas in `recommendation-design.md`), charts | ✅ Done |
-| 6 | Recommendation engine (§2-3), unit tests | Next |
-| 7 | Explainable recommendations (§4), Ollama integration + fallback | Not started |
+| 6 | Recommendation engine (§2-3), unit tests | ✅ Done |
+| 7 | Explainable recommendations (§4), Ollama integration + fallback | Next |
 | 8 | NL playlist generation (§5) | Not started |
 | 9 | Save generated playlists to Spotify | Not started |
 | 10 | Playlist analyzer (§8) | Not started |
@@ -69,6 +69,20 @@ Status: **Stage 5 complete.** Taste analysis (genre diversity, artist diversity,
 - Artist Diversity Score and Familiarity Score don't depend on the deprecated fields at all (rank position and track-identity overlap, respectively) and computed real numbers (92 and 38 in the live test) even while genre/popularity data was entirely absent - a concrete illustration of why the scoring system was designed around several independent signals rather than one.
 - Test count: 50 → 70 (15 for `TasteAnalysisService`, 5 for `TasteController`).
 
-## Next stage preview (Stage 6)
+## Stage 6 notes
 
-Recommendation engine: candidate generation, content similarity, novelty/diversity scoring, and the hybrid ranking formula from `recommendation-design.md` §2-3. Given Stage 5's finding, initial candidate scoring will need to lean on Last.fm tags/similar-artists more heavily than originally assumed, since Spotify genre/popularity data can no longer be relied on as even a supplementary signal for accounts like the one used for verification.
+- `V4__recommendations.sql` adds `recommendation_weights` (a global-default row plus optional per-user override rows, partial unique indexes enforcing at most one of each) and `recommendations` (persisted candidates with their component scores, `evidence_json`, and generation context). Default weights match `recommendation-design.md` §3 exactly: `similarity=0.35, taste=0.30, discovery=0.15, popularity=0.10, repetition=0.10`.
+- As anticipated at the end of Stage 5, candidate generation leans on Last.fm entirely for genre/similarity signal: `recommendation-service`'s new `LastFmClient` (artist.getSimilar/getTopTags/getInfo) expands the user's medium_term top artists one hop out, and `scoring.py` implements the hybrid formula from §3 as pure, hand-tested functions (`reciprocal_rank_weights`, `novelty_from_hop_distance`, `popularity_score`, `weighted_tag_overlap`, `hybrid_score`, `confidence_scores`) — 18 tests in `test_scoring.py` against hand-computed values, e.g. `hybrid_score(0.8, 0.6, 0.5, 0.7, 0.1, default_weights) == 0.595` exactly.
+- Sentence-transformer embeddings (`all-MiniLM-L6-v2`, 384-dim, lazy-loaded singleton) power `contentSimilarity` via cosine similarity between a candidate artist's embedding and the centroid of the user's seed-artist embeddings.
+- Responsibility split follows `architecture.md` exactly: the Python service never sees a Spotify token and returns artist-level ranked candidates only (name, matched seed, matched tags, hop distance, component scores); the Spring backend owns all Spotify communication, including resolving each recommended artist name to an actual track and persisting the result.
+- `/v1/artists/{id}/top-tracks` (Get Artist's Top Tracks) is confirmed deprecated, so artist→track resolution goes through `/v1/search?q=artist:"{name}"&type=track&limit=1` instead (confirmed not deprecated) — see `SpotifyApiClient.searchTrackByArtist`.
+- **Two real bugs found via live verification, not just tests passing:**
+  1. **Double-encoding in `searchTrackByArtist`**: the query string (`artist:"Test Artist"`) was pre-encoded with `UriComponentsBuilder.encode()` before being handed to `RestClient.get().uri(String)` as a plain string — but that method treats the string as a URI template and encodes it *again* during expansion, turning a literal quote into `%2522` (double-encoded) instead of `%22`. Caught by a `SpotifyApiClientTest` case asserting the exact query param Spotify would receive, not just that the call didn't throw. Fixed by dropping the explicit `.encode()` call and letting `RestClient` do it once.
+  2. **The big one, only catchable by a real generate call**: `POST /api/recommendations/generate` consistently failed with the Python service reporting `{"detail":[{"type":"missing","loc":["body"],"msg":"Field required","input":null}]}` — i.e. FastAPI saw no request body at all, even though the Spring side was serializing and attaching one correctly (verified by capturing the raw bytes `RestClient` sent to a plain JDK `HttpServer`, which showed the exact expected JSON). Root cause: `RestClient`'s default request factory (`java.net.http.HttpClient`) attempts an HTTP/2 upgrade by default, and uvicorn (HTTP/1.1-only) doesn't complete that handshake the way the JDK client expects — the body silently gets dropped during the downgrade. Spotify's own endpoints don't hit this since they're HTTPS and negotiate transparently. Fixed by explicitly forcing `HttpClient.Version.HTTP_1_1` on the `recommendationServiceRestClient` bean's underlying `JdkClientHttpRequestFactory` (`RestClientConfig`). Confirmed fixed against the real recommendation-service before touching the frontend-facing flow again.
+- Verified live against a real account: a K-pop-leaning top-artists list (led by ILLIT) produced sensible, on-genre recommendations (KiiiKiii, RESCENE, MEOVV, IVE, NewJeans) with real similarity/taste-match/novelty/confidence scores and a "Because you listen to X · shares {tags}" evidence line — not just a non-empty response.
+- `repetitionPenalty` is hardcoded to `0.0` in this stage by explicit design, not an oversight: candidates are deduped one-per-artist already during generation, so there's nothing to penalize yet. It starts doing real work once a batch can contain multiple tracks per artist (playlist generation, Stage 8).
+- Test count: 70 → 81 backend (2 more for `SpotifyApiClient.searchTrackByArtist`, 6 for `RecommendationService`, 3 for `RecommendationController`); Python: 0 → 38 (`test_scoring.py`, `test_embeddings.py`, `test_lastfm_client.py`, `test_recommendations.py`).
+
+## Next stage preview (Stage 7)
+
+Explainable recommendations (`recommendation-design.md` §4): generate hallucination-safe prose from the `evidence_json` already being persisted, with Ollama as the preferred generator and a deterministic template fallback whenever Ollama isn't running or its output references anything not present in the evidence. The `explanation` column on `recommendations` is already in the schema and sitting at `null` — this stage is what populates it.

@@ -13,3 +13,8 @@ chromadb==0.5.23
 
 # HTTP clients for Last.fm / MusicBrainz (Stage 4+)
 httpx==0.28.1
+
+# Testing (Stage 6+)
+pytest==8.3.4
+pytest-asyncio==0.25.2
+pytest-httpx==0.35.0

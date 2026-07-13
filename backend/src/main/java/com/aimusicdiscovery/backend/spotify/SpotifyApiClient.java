@@ -2,6 +2,7 @@ package com.aimusicdiscovery.backend.spotify;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -12,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyArtist;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyArtistsBatchResponse;
@@ -19,6 +21,7 @@ import com.aimusicdiscovery.backend.spotify.dto.SpotifyCursorPage;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPage;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPlaylistTrackItem;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyRecentlyPlayedItem;
+import com.aimusicdiscovery.backend.spotify.dto.SpotifySearchResponse;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifySimplifiedPlaylist;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyTrack;
 import com.aimusicdiscovery.backend.web.error.ApiException;
@@ -160,6 +163,33 @@ public class SpotifyApiClient {
             }
         }
         return result;
+    }
+
+    /**
+     * Resolves a Last.fm-sourced candidate artist name to an actual Spotify
+     * track via Search (Get Artist's Top Tracks is deprecated, confirmed
+     * during Stage 6 - Search is not, so this is the safe path). Returns the
+     * single most relevant track match, or empty if Spotify has nothing under
+     * that artist name.
+     */
+    public Optional<SpotifyTrack> searchTrackByArtist(String accessToken, String artistName) {
+        // No .encode() here: apiClient.get().uri(String) expands the string as a
+        // URI template and percent-encodes it itself, so pre-encoding produces
+        // double-encoded characters (e.g. a literal quote ends up as %2522
+        // instead of %22) - the same class of bug hit with query params in
+        // Stage 3, recurring here since this is the first search-style query
+        // with characters that actually need encoding.
+        String uri = UriComponentsBuilder.fromUriString("/search")
+            .queryParam("q", "artist:\"" + artistName + "\"")
+            .queryParam("type", "track")
+            .queryParam("limit", 1)
+            .build()
+            .toUriString();
+        SpotifySearchResponse response = get(uri, accessToken, new ParameterizedTypeReference<>() {});
+        if (response.tracks() == null || response.tracks().items() == null || response.tracks().items().isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(response.tracks().items().get(0));
     }
 
     private <T> T get(String uri, String accessToken, ParameterizedTypeReference<T> type) {

@@ -268,3 +268,35 @@ body {
   color: #9a9aa8;
   text-align: right;
 }
+
+.recommendation-row {
+  align-items: flex-start;
+}
+
+.recommendation-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.recommendation-evidence {
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  color: #cfcfe6;
+}
+
+.recommendation-subscores {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  font-size: 0.75rem;
+  color: #9a9aa8;
+}
+
+.recommendation-score {
+  flex-shrink: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #1db954;
+  align-self: center;
+}

@@ -143,6 +143,12 @@ public class SpotifyIngestionService {
         return playlist;
     }
 
+    /** Public entry point for upserting a single track outside a full sync - used by RecommendationService to persist a track resolved via Spotify Search. */
+    @Transactional
+    public Track upsertTrack(SpotifyTrack spotifyTrack) {
+        return upsertTrackFromSimplified(spotifyTrack);
+    }
+
     // --- Upsert helpers ---
 
     private Artist upsertArtist(SpotifyArtist spotifyArtist) {

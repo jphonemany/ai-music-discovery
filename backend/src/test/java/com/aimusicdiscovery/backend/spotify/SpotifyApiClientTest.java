@@ -2,10 +2,14 @@ package com.aimusicdiscovery.backend.spotify;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,6 +22,7 @@ import org.springframework.web.client.RestClient;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyArtist;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPage;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifySimplifiedPlaylist;
+import com.aimusicdiscovery.backend.spotify.dto.SpotifyTrack;
 import com.aimusicdiscovery.backend.web.error.ApiException;
 
 class SpotifyApiClientTest {
@@ -147,5 +152,38 @@ class SpotifyApiClientTest {
         var artists = client.getArtistsByIds("token", java.util.List.of("a1"));
 
         assertThat(artists).extracting(SpotifyArtist::name).containsExactly("Real Artist");
+    }
+
+    @Test
+    void searchTrackByArtist_returnsFirstMatch() {
+        mockServer.expect(requestTo(startsWith("https://api.spotify.com/v1/search")))
+            .andExpect(method(HttpMethod.GET))
+            .andExpect(queryParam("q", "artist:%22Test%20Artist%22"))
+            .andExpect(queryParam("type", "track"))
+            .andExpect(queryParam("limit", "1"))
+            .andRespond(withSuccess(
+                "{\"tracks\":{\"items\":[{\"id\":\"t1\",\"name\":\"Best Song\","
+                    + "\"artists\":[{\"id\":\"a1\",\"name\":\"Test Artist\"}]}],"
+                    + "\"next\":null,\"total\":1,\"limit\":1,\"offset\":0}}",
+                MediaType.APPLICATION_JSON));
+
+        Optional<SpotifyTrack> result = client.searchTrackByArtist("token", "Test Artist");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().id()).isEqualTo("t1");
+        assertThat(result.get().primaryArtistName()).isEqualTo("Test Artist");
+        mockServer.verify();
+    }
+
+    @Test
+    void searchTrackByArtist_returnsEmptyWhenNoMatches() {
+        mockServer.expect(requestTo(startsWith("https://api.spotify.com/v1/search")))
+            .andRespond(withSuccess(
+                "{\"tracks\":{\"items\":[],\"next\":null,\"total\":0,\"limit\":1,\"offset\":0}}",
+                MediaType.APPLICATION_JSON));
+
+        Optional<SpotifyTrack> result = client.searchTrackByArtist("token", "Nonexistent Artist");
+
+        assertThat(result).isEmpty();
     }
 }
