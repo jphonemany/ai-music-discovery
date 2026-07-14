@@ -1,8 +1,19 @@
 import { useState } from "react";
-import { generatePlaylist, type PlaylistPreview } from "../api/playlists";
+import {
+  generatePlaylist,
+  regenerateTrack,
+  saveToSpotify,
+  type PlaylistPreview,
+  type SavedPlaylist,
+} from "../api/playlists";
 
 function scorePercent(value: number): string {
   return `${Math.round(value * 100)}%`;
+}
+
+function errorDetail(err: unknown): string {
+  const detail = (err as { response?: { data?: { message?: string; code?: string } } })?.response?.data;
+  return detail?.message ?? detail?.code ?? String(err);
 }
 
 export function GeneratePlaylist() {
@@ -10,8 +21,17 @@ export function GeneratePlaylist() {
   const [discoveryLevel, setDiscoveryLevel] = useState(0.5);
   const [length, setLength] = useState(20);
   const [preview, setPreview] = useState<PlaylistPreview | null>(null);
+  const [savedPlaylist, setSavedPlaylist] = useState<SavedPlaylist | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [regeneratingPosition, setRegeneratingPosition] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Regenerate and save both mutate the same server-side preview, so only one
+  // may be in flight at a time - otherwise a save can delete the preview
+  // while a regenerate for it is still running, which the backend rejects
+  // with a 409 (confirmed via live testing during Stage 9 verification).
+  const previewBusy = regeneratingPosition !== null || saving;
 
   async function handleGenerate() {
     if (!prompt.trim()) {
@@ -20,16 +40,46 @@ export function GeneratePlaylist() {
     }
     setGenerating(true);
     setError(null);
+    setSavedPlaylist(null);
     try {
       const result = await generatePlaylist(prompt, { discoveryLevel, length });
       setPreview(result);
     } catch (err) {
       console.error("Failed to generate playlist:", err);
-      const detail =
-        (err as { response?: { data?: { message?: string; code?: string } } })?.response?.data;
-      setError(`Couldn't generate a playlist. ${detail?.message ?? detail?.code ?? String(err)}`);
+      setError(`Couldn't generate a playlist. ${errorDetail(err)}`);
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function handleRegenerate(position: number) {
+    if (!preview) return;
+    setRegeneratingPosition(position);
+    setError(null);
+    try {
+      const updated = await regenerateTrack(preview.id, position);
+      setPreview(updated);
+    } catch (err) {
+      console.error("Failed to regenerate track:", err);
+      setError(`Couldn't regenerate that track. ${errorDetail(err)}`);
+    } finally {
+      setRegeneratingPosition(null);
+    }
+  }
+
+  async function handleSave() {
+    if (!preview) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await saveToSpotify(preview.id);
+      setSavedPlaylist(saved);
+      setPreview(null);
+    } catch (err) {
+      console.error("Failed to save playlist to Spotify:", err);
+      setError(`Couldn't save to Spotify. ${errorDetail(err)}`);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -39,7 +89,7 @@ export function GeneratePlaylist() {
       <p>
         Describe a mood, activity, or vibe in plain language (recommendation-design.md §5, Stage 8). A local Ollama
         model parses it into structured preferences, with a keyword+embedding fallback if Ollama is unavailable.
-        This produces a preview only - saving to Spotify lands in a later stage.
+        Regenerate individual tracks, then save the result as a real playlist in your Spotify account (Stage 9).
       </p>
 
       {error && <p className="auth-error">{error}</p>}
@@ -86,6 +136,23 @@ export function GeneratePlaylist() {
         </button>
       </section>
 
+      {savedPlaylist && (
+        <section className="status-card">
+          <h2>Saved to Spotify</h2>
+          <p>
+            <strong>{savedPlaylist.name}</strong> is now in your Spotify account.
+          </p>
+          <a
+            className="spotify-button"
+            href={`https://open.spotify.com/playlist/${savedPlaylist.spotifyPlaylistId}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open in Spotify
+          </a>
+        </section>
+      )}
+
       {preview && (
         <>
           <section className="status-card">
@@ -121,9 +188,22 @@ export function GeneratePlaylist() {
                     )}
                   </div>
                   <div className="recommendation-score">{scorePercent(t.recommendationScore)}</div>
+                  <button
+                    type="button"
+                    className="regenerate-button"
+                    onClick={() => handleRegenerate(i)}
+                    disabled={previewBusy}
+                  >
+                    {regeneratingPosition === i ? "..." : "Regenerate"}
+                  </button>
                 </li>
               ))}
             </ul>
+            {preview.tracks.length > 0 && (
+              <button type="button" className="spotify-button" onClick={handleSave} disabled={previewBusy}>
+                {saving ? "Saving..." : "Save to Spotify"}
+              </button>
+            )}
           </section>
         </>
       )}

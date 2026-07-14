@@ -10,19 +10,24 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import com.aimusicdiscovery.backend.spotify.dto.SpotifyAddItemsRequest;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyArtist;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyArtistsBatchResponse;
+import com.aimusicdiscovery.backend.spotify.dto.SpotifyCreatePlaylistRequest;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyCursorPage;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPage;
+import com.aimusicdiscovery.backend.spotify.dto.SpotifyPlaylistCreated;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPlaylistTrackItem;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyRecentlyPlayedItem;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifySearchResponse;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifySimplifiedPlaylist;
+import com.aimusicdiscovery.backend.spotify.dto.SpotifySnapshotResponse;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyTrack;
 import com.aimusicdiscovery.backend.web.error.ApiException;
 
@@ -190,6 +195,59 @@ public class SpotifyApiClient {
             return Optional.empty();
         }
         return Optional.of(response.tracks().items().get(0));
+    }
+
+    /**
+     * Creates a private playlist owned by the current user (Stage 9, api-contract.md
+     * §7). Verified live against current docs: `POST /v1/me/playlists`, not the
+     * deprecated `/v1/users/{user_id}/playlists` path - no need to know the
+     * user's Spotify user ID at all. Always private (`public=false`); the user
+     * can change visibility themselves in Spotify afterward.
+     */
+    public SpotifyPlaylistCreated createPlaylist(String accessToken, String name, String description) {
+        SpotifyCreatePlaylistRequest body = new SpotifyCreatePlaylistRequest(name, description, false);
+        return post("/me/playlists", accessToken, body, new ParameterizedTypeReference<>() {});
+    }
+
+    /**
+     * Verified live against current docs: `POST /v1/playlists/{id}/items`, not
+     * the deprecated `/tracks` path (both looked plausible; only the live docs
+     * disambiguate which is current). Max 100 URIs per Spotify's limit - not
+     * paginated here since a single generated playlist is well under that.
+     */
+    public String addTracksToPlaylist(String accessToken, String playlistId, List<String> trackUris) {
+        SpotifyAddItemsRequest body = new SpotifyAddItemsRequest(trackUris);
+        SpotifySnapshotResponse response = post(
+            "/playlists/" + playlistId + "/items", accessToken, body, new ParameterizedTypeReference<>() {});
+        return response.snapshot_id();
+    }
+
+    private <T> T post(String uri, String accessToken, Object body, ParameterizedTypeReference<T> type) {
+        return withRateLimitRetry(() -> doPost(uri, accessToken, body, type));
+    }
+
+    private <T> T doPost(String uri, String accessToken, Object body, ParameterizedTypeReference<T> type) {
+        try {
+            return apiClient.post()
+                .uri(uri)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .onStatus(status -> status.value() == 429, (req, res) -> {
+                    throw new SpotifyRateLimitException(parseRetryAfterSeconds(res.getHeaders()));
+                })
+                .onStatus(status -> status.value() == 401, (req, res) -> {
+                    throw new ApiException(HttpStatus.UNAUTHORIZED, "SPOTIFY_TOKEN_EXPIRED",
+                        "Spotify access token expired or invalid.");
+                })
+                .body(type);
+        } catch (SpotifyRateLimitException | ApiException e) {
+            throw e;
+        } catch (RestClientException e) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "SPOTIFY_UPSTREAM_ERROR",
+                "Spotify request failed: " + e.getMessage());
+        }
     }
 
     private <T> T get(String uri, String accessToken, ParameterizedTypeReference<T> type) {

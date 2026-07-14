@@ -20,7 +20,7 @@ export function Dashboard() {
   return (
     <main className="page">
       <h1>AI Music Discovery & Playlist Analyzer</h1>
-      <p>Stage 8 — Taste analysis, recommendations, AI explanations, and NL playlist generation are live. Saving playlists and analysis land in later stages.</p>
+      <p>Stage 9 — Taste analysis, recommendations, AI explanations, NL playlist generation, and saving playlists to Spotify are live. Playlist analysis lands in a later stage.</p>
 
       <section className="status-card">
         <h2>Account</h2>

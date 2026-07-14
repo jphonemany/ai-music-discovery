@@ -1,6 +1,6 @@
 # Development Roadmap
 
-Status: **Stage 8 complete.** Natural-language playlist generation is live: a local Ollama model (with a lexicon+embedding fallback) parses a free-text prompt into structured preferences, which constrain the same §3 ranking pipeline to produce an unsaved playlist preview. Live end to end against a real Spotify account. 100 backend tests + 69 Python tests pass.
+Status: **Stage 9 complete.** Generated playlists can be regenerated track-by-track and saved as real playlists in the user's Spotify account. Live end to end against a real Spotify account. 113 backend tests + 69 Python tests pass.
 
 | Stage | Covers | Status |
 |---|---|---|
@@ -12,7 +12,8 @@ Status: **Stage 8 complete.** Natural-language playlist generation is live: a lo
 | 6 | Recommendation engine (§2-3), unit tests | ✅ Done |
 | 7 | Explainable recommendations (§4), Ollama integration + fallback | ✅ Done |
 | 8 | NL playlist generation (§5) | ✅ Done |
-| 9 | Save generated playlists to Spotify | Next |
+| 9 | Save generated playlists to Spotify | ✅ Done |
+| 10 | Playlist analyzer (§8) | Next |
 | 10 | Playlist analyzer (§8) | Not started |
 | 11 | Feedback & personalization loop | Not started |
 | 12 | Taste history & comparisons | Not started |
@@ -105,6 +106,19 @@ Status: **Stage 8 complete.** Natural-language playlist generation is live: a lo
 - Verified live against a real account: the prompt "Anime hype music to motivate me throughout my day" was parsed by Ollama into `mood: energetic, energy: high, genres: [anime, hype], novelty_level: 0.5` (genre values come straight from Ollama's own free-form JSON output in tier 1, not the fixed tier-2 vocabulary), and the resulting preview returned 20 real Spotify tracks matching the account's actual K-pop-leaning taste (led by ILLIT), each with a correct "Because you listen to X" evidence line and a real recommendation score.
 - Test count: 89 → 100 backend (`PlaylistGenerationServiceTest`, `PlaylistGenerationControllerTest`); Python: 47 → 69 (`test_prompt_parser.py`, plus new `scoring.py`/`recommendations.py` cases for the genre/vocal bonus and preference-driven `discoveryWeight` override).
 
-## Next stage preview (Stage 9)
+## Stage 9 notes
 
-Save generated playlists to Spotify (api-contract.md §7, FR-8): introduce server-side preview state (a `playlist_previews` table or similar) so `POST /api/playlists/{previewId}/regenerate-track` can replace a single track without re-running the whole pipeline, and `POST /api/playlists/save-to-spotify` creates the actual Spotify playlist via the Spotify Web API and persists it locally as a `Playlist` row (marked as app-generated). This is also the natural point to make `repetitionPenalty` do real work, once a saved playlist can be assembled from more candidates than just the top-N single-track-per-artist list.
+- `V5__playlist_previews.sql` adds `playlist_previews`: `prompt`, `preferences_json`, `tracks_json` (JSONB), scoped to a user. Deliberately NOT normalized into child tables - this is short-lived, single-user preview state that's deleted the moment it's saved (or abandoned), not a long-term record the app ever queries or reports on, so it gets the same treatment as `evidence_json`/`preference_data_json` elsewhere.
+- `PlaylistGenerationService.generatePreview` now persists the preview (previously, Stage 8, it just returned a DTO); `regenerateTrack` re-runs the same ranking pipeline with a small candidate buffer (`REGENERATE_CANDIDATE_LIMIT = 5`), excluding every artist already in the preview (not just the original known-artist list) so a regenerate can't reintroduce a duplicate; `saveToSpotify` creates the real playlist, adds the tracks, persists it as a normal `Playlist`/`PlaylistTrack` row (`isGenerated`/`generationPrompt` columns were already sitting unused in the schema since Stage 2, anticipating exactly this), and deletes the preview.
+- `SpotifyApiClient` gains `createPlaylist`/`addTracksToPlaylist`. Verified live against current docs before building (see `spotify-api-assessment.md`): Create Playlist is `POST /v1/me/playlists` (not the deprecated `/v1/users/{user_id}/playlists` - no need to know the user's Spotify user ID at all), and adding tracks is `POST /v1/playlists/{id}/items` (not the deprecated `/tracks` path).
+- **Three real bugs found via live verification:**
+  1. **A genuine concurrency race**: regenerating a track and saving to Spotify both mutate the same `playlist_previews` row, and clicking both in quick succession raced a `save()` against a `delete()` on the same row, surfacing as an unhandled `ObjectOptimisticLockingFailureException` (Hibernate's row-count check fires on any UPDATE/DELETE affecting zero rows, not just `@Version`-annotated entities). Fixed two ways: the frontend now disables regenerate *and* save while either is in flight (`previewBusy`), and the backend catches the exception in both `regenerateTrack`/`saveToSpotify` and translates it to a clean `PLAYLIST_PREVIEW_CONFLICT` 409 as a defense-in-depth backstop.
+  2. **The big one, and a direct repeat of a Stage 6 bug class**: `POST /api/playlists/save-to-spotify` consistently failed with a generic `400 Bad Request` from Spotify on `createPlaylist`, even though the request was proven correctly built (captured the exact raw bytes RestClient sent against a local `HttpServer` - correct method, path, headers, and JSON body matching Spotify's documented shape exactly). Root cause: this was the *first-ever* POST-with-body sent through the `spotifyApiRestClient` bean - every prior use (Stages 3-8) was GET-only, so the same JDK `HttpClient`-attempts-HTTP/2-and-drops-the-body issue from Stage 6 had been silently waiting for the first POST to hit it. Fixed by forcing `HttpClient.Version.HTTP_1_1` on `spotifyApiRestClient` too, not just `recommendationServiceRestClient`. Lesson reinforced: a client that's only ever been exercised with one HTTP method isn't actually verified for the others.
+  3. A Mockito test-authoring gotcha while writing the conflict-handling tests: re-stubbing an already-`thenAnswer`-stubbed method via a second `when(mock.save(any())).thenThrow(...)` actually *executes* the original answer during the new stub's registration (since recording a `when()` call is itself a real invocation, and `any()` passes a null placeholder) - NPE'd before the new stub was ever installed. Fixed by using `doThrow(...).when(mock).save(any())` instead, which doesn't have this problem.
+- Verified live end to end: generated a playlist from "Anime opening hype music", regenerated one track, then saved it - a real playlist ("AI Playlist: Anime opening hype music") now exists in the account's real Spotify library with a working `open.spotify.com` link.
+- `repetitionPenalty` still stays at `0.0` even in this stage: a saved playlist is still exactly the same one-track-per-distinct-candidate-artist list as the preview, so there's genuinely nothing to penalize yet. It'll start mattering once track *selection* (not just candidate generation) can pick multiple tracks from the same artist - not yet built, and not scoped to any stage so far.
+- Test count: 100 → 113 backend (`PlaylistGenerationServiceTest` regenerate/save/conflict cases, `PlaylistGenerationControllerTest` new endpoints, `SpotifyApiClientTest` createPlaylist/addTracksToPlaylist); Python: unchanged at 69 (this stage was backend/frontend-only).
+
+## Next stage preview (Stage 10)
+
+Playlist analyzer (`recommendation-design.md` §8): compute the documented health-score formula (genre consistency, artist-repetition HHI, popularity balance, duplicate rate, discovery balance) for a user's existing Spotify playlists, cached against the playlist's `snapshot_id` so re-analysis is free until the playlist actually changes.

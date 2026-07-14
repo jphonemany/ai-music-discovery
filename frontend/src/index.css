@@ -343,3 +343,25 @@ body {
 .playlist-controls + .spotify-button {
   margin-top: 1.5rem;
 }
+
+.regenerate-button {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 0.4rem 0.8rem;
+  background: transparent;
+  color: #cfcfe6;
+  border: 1px solid #3a3a45;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.regenerate-button:hover:not(:disabled) {
+  border-color: #8b7bff;
+  color: #fff;
+}
+
+.regenerate-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

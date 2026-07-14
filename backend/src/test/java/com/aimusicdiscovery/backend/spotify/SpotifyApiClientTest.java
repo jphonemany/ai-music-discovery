@@ -3,12 +3,14 @@ package com.aimusicdiscovery.backend.spotify;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.startsWith;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +23,7 @@ import org.springframework.web.client.RestClient;
 
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyArtist;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPage;
+import com.aimusicdiscovery.backend.spotify.dto.SpotifyPlaylistCreated;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifySimplifiedPlaylist;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyTrack;
 import com.aimusicdiscovery.backend.web.error.ApiException;
@@ -185,5 +188,35 @@ class SpotifyApiClientTest {
         Optional<SpotifyTrack> result = client.searchTrackByArtist("token", "Nonexistent Artist");
 
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    void createPlaylist_sendsNameDescriptionAndPrivateFlag() {
+        mockServer.expect(requestTo("https://api.spotify.com/v1/me/playlists"))
+            .andExpect(method(HttpMethod.POST))
+            .andExpect(content().json("{\"name\":\"My Playlist\",\"description\":\"desc\",\"public\":false}"))
+            .andRespond(withSuccess(
+                "{\"id\":\"playlist123\",\"name\":\"My Playlist\",\"snapshot_id\":\"snap1\"}",
+                MediaType.APPLICATION_JSON));
+
+        SpotifyPlaylistCreated result = client.createPlaylist("token", "My Playlist", "desc");
+
+        assertThat(result.id()).isEqualTo("playlist123");
+        assertThat(result.snapshot_id()).isEqualTo("snap1");
+        mockServer.verify();
+    }
+
+    @Test
+    void addTracksToPlaylist_sendsUrisAndReturnsSnapshotId() {
+        mockServer.expect(requestTo("https://api.spotify.com/v1/playlists/playlist123/items"))
+            .andExpect(method(HttpMethod.POST))
+            .andExpect(content().json("{\"uris\":[\"spotify:track:t1\",\"spotify:track:t2\"]}"))
+            .andRespond(withSuccess("{\"snapshot_id\":\"snap2\"}", MediaType.APPLICATION_JSON));
+
+        String snapshotId = client.addTracksToPlaylist(
+            "token", "playlist123", List.of("spotify:track:t1", "spotify:track:t2"));
+
+        assertThat(snapshotId).isEqualTo("snap2");
+        mockServer.verify();
     }
 }
