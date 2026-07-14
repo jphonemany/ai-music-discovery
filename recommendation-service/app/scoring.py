@@ -95,6 +95,36 @@ def hybrid_score(
     return max(0.0, min(1.0, score))
 
 
+def genre_vocal_bonus(candidate_tags: list[str], preferred_genres: list[str], vocal_preference: str | None) -> float:
+    """Soft boost (not a hard filter) applied on top of hybrid_score for NL
+    playlist generation (recommendation-design.md §5) when the parsed prompt
+    named specific genres/vocal preferences. A hard filter risks empty
+    playlists since Last.fm's tag vocabulary doesn't always match colloquial
+    genre names exactly (e.g. a user saying "hip hop" vs. a tag of "rap") -
+    a small additive bonus nudges matching candidates up without excluding
+    everything else."""
+    lower_tags = [t.lower() for t in candidate_tags]
+    bonus = 0.0
+    if preferred_genres and any(g.lower() in lower_tags for g in preferred_genres):
+        bonus += 0.1
+    if vocal_preference and any(_vocal_tag_matches(tag, vocal_preference) for tag in lower_tags):
+        bonus += 0.1
+    return bonus
+
+
+def _vocal_tag_matches(tag: str, vocal_preference: str) -> bool:
+    """Plain substring matching misses Last.fm's actual tag convention -
+    "female vocalists"/"male vocalists" (plural, "-ist" suffix), not "female
+    vocals"/"male vocals" - so this checks the descriptor word (female/male/
+    soft) and the "vocal" stem separately instead of requiring an exact
+    substring either direction."""
+    pref = vocal_preference.lower()
+    if pref == "instrumental":
+        return "instrumental" in tag
+    descriptor = pref.replace("vocals", "").strip()
+    return bool(descriptor) and descriptor in tag and "vocal" in tag
+
+
 def confidence_scores(scores: list[float]) -> list[float]:
     """Normalized margin between each score and the batch's median - a
     low-confidence pick is one that barely made the cut. Defined per-batch,

@@ -4,6 +4,7 @@ import { Login } from "./pages/Login";
 import { Library } from "./pages/Library";
 import { TasteDna } from "./pages/TasteDna";
 import { Recommendations } from "./pages/Recommendations";
+import { GeneratePlaylist } from "./pages/GeneratePlaylist";
 
 function App() {
   return (
@@ -13,6 +14,7 @@ function App() {
         <Link to="/library">Library</Link>
         <Link to="/taste">Taste DNA</Link>
         <Link to="/recommendations">Recommendations</Link>
+        <Link to="/generate-playlist">Generate Playlist</Link>
         <Link to="/login">Login</Link>
       </nav>
       <Routes>
@@ -20,6 +22,7 @@ function App() {
         <Route path="/library" element={<Library />} />
         <Route path="/taste" element={<TasteDna />} />
         <Route path="/recommendations" element={<Recommendations />} />
+        <Route path="/generate-playlist" element={<GeneratePlaylist />} />
         <Route path="/login" element={<Login />} />
       </Routes>
     </div>

@@ -3,6 +3,7 @@ import pytest
 from app.scoring import (
     Weights,
     confidence_scores,
+    genre_vocal_bonus,
     hybrid_score,
     novelty_from_hop_distance,
     popularity_score,
@@ -100,3 +101,27 @@ def test_confidence_scores_all_equal_is_full_confidence():
 
 def test_confidence_scores_empty():
     assert confidence_scores([]) == []
+
+
+def test_genre_vocal_bonus_matches_genre():
+    bonus = genre_vocal_bonus(["pop", "k-pop", "dance"], ["k-pop"], None)
+    assert bonus == pytest.approx(0.1)
+
+
+def test_genre_vocal_bonus_matches_vocal_preference():
+    bonus = genre_vocal_bonus(["rock", "female vocalists"], [], "female vocals")
+    assert bonus == pytest.approx(0.1)
+
+
+def test_genre_vocal_bonus_matches_both():
+    bonus = genre_vocal_bonus(["k-pop", "female vocalists"], ["k-pop"], "female vocals")
+    assert bonus == pytest.approx(0.2)
+
+
+def test_genre_vocal_bonus_no_match_is_zero():
+    bonus = genre_vocal_bonus(["metal", "rock"], ["k-pop"], "female vocals")
+    assert bonus == 0.0
+
+
+def test_genre_vocal_bonus_no_preferences_is_zero():
+    assert genre_vocal_bonus(["pop"], [], None) == 0.0

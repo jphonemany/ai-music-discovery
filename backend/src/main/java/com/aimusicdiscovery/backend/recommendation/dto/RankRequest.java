@@ -7,6 +7,9 @@ public record RankRequest(
     List<SeedArtistDto> seed_artists,
     List<String> known_artist_names,
     WeightsDto weights,
-    int limit
+    int limit,
+    // NL playlist generation only (recommendation-design.md §5) - null for
+    // plain Stage 6/7 recommendation-feed requests.
+    PlaylistPreferencesDto preferences
 ) {
 }

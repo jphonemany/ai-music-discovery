@@ -13,15 +13,18 @@ in the single-digit seconds instead of tens of seconds.
 """
 
 import asyncio
+import dataclasses
 import logging
 
 from pydantic import BaseModel
 
 from app.embeddings import centroid, cosine_similarity, embed_artist
 from app.lastfm_client import LastFmClient
+from app.prompt_parser import PlaylistPreferences
 from app.scoring import (
     Weights,
     confidence_scores,
+    genre_vocal_bonus,
     hybrid_score,
     novelty_from_hop_distance,
     popularity_score,
@@ -47,6 +50,9 @@ class RankRequest(BaseModel):
     known_artist_names: list[str]
     weights: Weights
     limit: int = 20
+    # NL playlist generation only (recommendation-design.md §5) - absent for
+    # plain Stage 6/7 recommendation-feed requests.
+    preferences: PlaylistPreferences | None = None
 
 
 class RankedCandidate(BaseModel):
@@ -126,6 +132,14 @@ async def generate_recommendations(request: RankRequest, client: LastFmClient | 
     user_centroid = centroid(seed_embeddings)
 
     weights = request.weights
+    preferences = request.preferences
+    if preferences is not None:
+        # §5: noveltyLevel/familiarityLevel directly override discoveryWeight
+        # for this generation request - a direct substitution, not a
+        # renormalization of the other weights (the design doc doesn't call
+        # for one, and this stays a documented, simple choice).
+        weights = dataclasses.replace(weights, discovery_weight=preferences.novelty_level)
+
     scored: list[dict] = []
     for name, tags, listeners in zip(candidate_names, candidate_tags_lists, candidate_listeners):
         info = candidates[name]
@@ -135,11 +149,16 @@ async def generate_recommendations(request: RankRequest, client: LastFmClient | 
         novelty = novelty_from_hop_distance(info["hop_distance"])
         popularity = popularity_score(listeners, user_avg_listeners)
         # Repetition penalty is 0 here by construction: candidates are deduped
-        # one-per-artist already, so there's nothing to penalize yet. It starts
-        # doing real work once a batch can contain multiple tracks per artist
-        # (playlist generation, Stage 8) - see docs/roadmap.md Stage 6 notes.
+        # one-per-artist already (including for NL playlist generation, Stage
+        # 8 - a "playlist" here is still one track per distinct artist), so
+        # there's nothing to penalize yet. It starts doing real work once a
+        # batch can select multiple tracks from the same artist.
         repetition_penalty = 0.0
         score = hybrid_score(content_similarity, taste_match, novelty, popularity, repetition_penalty, weights)
+        if preferences is not None:
+            tag_names = [t.name for t in tags]
+            score = max(0.0, min(1.0,
+                score + genre_vocal_bonus(tag_names, preferences.genres, preferences.vocal_preference)))
         scored.append({
             "artist_name": info["name"],
             "matched_seed_artist": info["matched_seed"],

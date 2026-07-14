@@ -94,7 +94,7 @@ public class RecommendationService {
         }
 
         WeightsDto weights = WeightsDto.from(currentWeights(user));
-        RankRequest request = new RankRequest(seedArtists, knownArtistNames, weights, DEFAULT_LIMIT);
+        RankRequest request = new RankRequest(seedArtists, knownArtistNames, weights, DEFAULT_LIMIT, null);
         RankResponse response = recommendationServiceClient.rank(request);
 
         String accessToken = spotifyTokenService.getValidAccessToken(user);

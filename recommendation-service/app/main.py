@@ -1,7 +1,9 @@
 from fastapi import FastAPI
+from pydantic import BaseModel
 
 from app.config import settings
 from app.explanations import ExplanationRequest, ExplanationResponse, generate_explanation
+from app.prompt_parser import PlaylistPreferences, parse_prompt
 from app.recommendations import RankRequest, RankResponse, generate_recommendations
 
 app = FastAPI(
@@ -9,6 +11,10 @@ app = FastAPI(
     description="Internal service: feature engineering, similarity, clustering, ranking, embeddings.",
     version="0.1.0",
 )
+
+
+class PromptParseRequest(BaseModel):
+    prompt: str
 
 
 @app.get("/health")
@@ -24,3 +30,8 @@ async def rank_recommendations(request: RankRequest) -> RankResponse:
 @app.post("/explanations/generate")
 async def generate_explanation_endpoint(request: ExplanationRequest) -> ExplanationResponse:
     return await generate_explanation(request)
+
+
+@app.post("/prompt/parse")
+async def parse_prompt_endpoint(request: PromptParseRequest) -> PlaylistPreferences:
+    return await parse_prompt(request.prompt)

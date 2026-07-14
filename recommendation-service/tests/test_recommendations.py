@@ -1,6 +1,7 @@
 import pytest
 
 from app.lastfm_client import ArtistTag, SimilarArtist
+from app.prompt_parser import PlaylistPreferences
 from app.recommendations import RankRequest, SeedArtist, generate_recommendations
 from app.scoring import Weights
 
@@ -118,3 +119,40 @@ async def test_generate_recommendations_all_candidates_known_returns_empty(fake_
     response = await generate_recommendations(request, client=fake_client)
 
     assert response.candidates == []
+
+
+async def test_generate_recommendations_preferences_override_discovery_weight(fake_client):
+    plain = await generate_recommendations(make_request(), client=fake_client)
+    plain_by_name = {c.artist_name: c for c in plain.candidates}
+
+    request = make_request()
+    request.preferences = PlaylistPreferences(novelty_level=0.9)
+    with_prefs = await generate_recommendations(request, client=fake_client)
+    prefs_by_name = {c.artist_name: c for c in with_prefs.candidates}
+
+    # Same novelty_score per candidate either way (hop_distance-driven), but the
+    # weight applied to it in the final score changes from 0.15 (default) to 0.9.
+    for name in plain_by_name:
+        assert plain_by_name[name].novelty_score == prefs_by_name[name].novelty_score
+        assert prefs_by_name[name].recommendation_score != plain_by_name[name].recommendation_score
+
+
+async def test_generate_recommendations_preferences_apply_genre_bonus(fake_client):
+    request = make_request()
+    # novelty_level pinned to the default discovery_weight (0.15) so this test
+    # isolates the genre bonus - novelty_level always overrides discoveryWeight
+    # too (see test_generate_recommendations_preferences_override_discovery_weight).
+    request.preferences = PlaylistPreferences(genres=["rock"], novelty_level=0.15)
+
+    response = await generate_recommendations(request, client=fake_client)
+
+    plain = await generate_recommendations(make_request(), client=fake_client)
+    plain_by_name = {c.artist_name: c for c in plain.candidates}
+    prefs_by_name = {c.artist_name: c for c in response.candidates}
+
+    # Candidate C is tagged "rock" only - should get the +0.1 genre bonus:
+    assert prefs_by_name["Candidate C"].recommendation_score == pytest.approx(
+        min(1.0, plain_by_name["Candidate C"].recommendation_score + 0.1))
+    # Candidate A is tagged "pop" only - no rock match, no bonus:
+    assert prefs_by_name["Candidate A"].recommendation_score == pytest.approx(
+        plain_by_name["Candidate A"].recommendation_score)

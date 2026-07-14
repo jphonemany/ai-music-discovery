@@ -300,3 +300,46 @@ body {
   color: #1db954;
   align-self: center;
 }
+
+.prompt-textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  background: #0f0f13;
+  color: #f2f2f5;
+  border: 1px solid #3a3a45;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 0.95rem;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.playlist-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin-top: 1rem;
+}
+
+.playlist-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: #cfcfe6;
+}
+
+.playlist-controls input[type="number"] {
+  width: 80px;
+  padding: 0.4rem;
+  background: #0f0f13;
+  color: #f2f2f5;
+  border: 1px solid #3a3a45;
+  border-radius: 6px;
+}
+
+.playlist-controls + .spotify-button {
+  margin-top: 1.5rem;
+}

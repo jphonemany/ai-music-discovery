@@ -11,6 +11,8 @@ import org.springframework.web.client.RestClientException;
 
 import com.aimusicdiscovery.backend.recommendation.dto.ExplanationRequestDto;
 import com.aimusicdiscovery.backend.recommendation.dto.ExplanationResponseDto;
+import com.aimusicdiscovery.backend.recommendation.dto.PlaylistPreferencesDto;
+import com.aimusicdiscovery.backend.recommendation.dto.PromptParseRequestDto;
 import com.aimusicdiscovery.backend.recommendation.dto.RankRequest;
 import com.aimusicdiscovery.backend.recommendation.dto.RankResponse;
 import com.aimusicdiscovery.backend.web.error.ApiException;
@@ -57,6 +59,20 @@ public class RecommendationServiceClient {
         } catch (RestClientException e) {
             log.info("Explanation generation unavailable, falling back to template: {}", e.getMessage());
             return Optional.empty();
+        }
+    }
+
+    /** NL playlist generation (recommendation-design.md §5) - unlike explanations, a failure here is a real error: without preferences there's nothing to constrain the playlist generation by. */
+    public PlaylistPreferencesDto parsePrompt(String prompt) {
+        try {
+            return recommendationServiceRestClient.post()
+                .uri("/prompt/parse")
+                .body(new PromptParseRequestDto(prompt))
+                .retrieve()
+                .body(PlaylistPreferencesDto.class);
+        } catch (RestClientException e) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "RECOMMENDATION_SERVICE_UNAVAILABLE",
+                "The recommendation service is unavailable: " + e.getMessage());
         }
     }
 }
