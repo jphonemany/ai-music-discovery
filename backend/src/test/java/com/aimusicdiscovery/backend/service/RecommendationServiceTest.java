@@ -1,6 +1,8 @@
 package com.aimusicdiscovery.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -18,6 +20,7 @@ import org.mockito.ArgumentCaptor;
 
 import com.aimusicdiscovery.backend.entity.Artist;
 import com.aimusicdiscovery.backend.entity.Recommendation;
+import com.aimusicdiscovery.backend.entity.RecommendationFeedback;
 import com.aimusicdiscovery.backend.entity.RecommendationWeights;
 import com.aimusicdiscovery.backend.entity.Track;
 import com.aimusicdiscovery.backend.entity.User;
@@ -25,10 +28,12 @@ import com.aimusicdiscovery.backend.recommendation.RecommendationServiceClient;
 import com.aimusicdiscovery.backend.recommendation.dto.RankRequest;
 import com.aimusicdiscovery.backend.recommendation.dto.RankResponse;
 import com.aimusicdiscovery.backend.recommendation.dto.RankedCandidateDto;
+import com.aimusicdiscovery.backend.repository.RecommendationFeedbackRepository;
 import com.aimusicdiscovery.backend.repository.RecommendationRepository;
 import com.aimusicdiscovery.backend.repository.RecommendationWeightsRepository;
 import com.aimusicdiscovery.backend.spotify.SpotifyApiClient;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyTrack;
+import com.aimusicdiscovery.backend.web.error.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class RecommendationServiceTest {
@@ -39,6 +44,7 @@ class RecommendationServiceTest {
     private RecommendationServiceClient recommendationServiceClient;
     private RecommendationWeightsRepository weightsRepository;
     private RecommendationRepository recommendationRepository;
+    private RecommendationFeedbackRepository recommendationFeedbackRepository;
     private RecommendationService service;
     private User user;
 
@@ -50,9 +56,11 @@ class RecommendationServiceTest {
         recommendationServiceClient = mock(RecommendationServiceClient.class);
         weightsRepository = mock(RecommendationWeightsRepository.class);
         recommendationRepository = mock(RecommendationRepository.class);
+        recommendationFeedbackRepository = mock(RecommendationFeedbackRepository.class);
         service = new RecommendationService(
             ingestionService, spotifyTokenService, spotifyApiClient, recommendationServiceClient,
-            new ExplanationValidator(), weightsRepository, recommendationRepository, new ObjectMapper());
+            new ExplanationValidator(), weightsRepository, recommendationRepository,
+            recommendationFeedbackRepository, new ObjectMapper());
 
         user = new User("spotify-user-1");
         user.setId(1L);
@@ -62,6 +70,8 @@ class RecommendationServiceTest {
         when(weightsRepository.findByUserIsNull()).thenReturn(Optional.of(defaultWeights()));
         when(recommendationRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
         when(recommendationServiceClient.generateExplanation(any())).thenReturn(Optional.empty());
+        when(recommendationFeedbackRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(weightsRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }
 
     private RecommendationWeights defaultWeights() {
@@ -214,5 +224,190 @@ class RecommendationServiceTest {
         List<Recommendation> feed = service.getFeed(user);
 
         assertThat(feed).containsExactly(rec);
+    }
+
+    private Recommendation ownedRecommendation(Long id) {
+        Track track = new Track("t1", "Song", "Artist");
+        Recommendation rec = new Recommendation(user, track, Recommendation.Context.GENERAL);
+        rec.setId(id);
+        return rec;
+    }
+
+    @Test
+    void submitFeedback_unknownRecommendation_throwsNotFound() {
+        when(recommendationRepository.findById(99L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.submitFeedback(user, 99L, "like"))
+            .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void submitFeedback_recommendationOwnedByAnotherUser_throwsNotFound() {
+        User otherUser = new User("someone-else");
+        otherUser.setId(2L);
+        Recommendation rec = new Recommendation(otherUser, new Track("t1", "Song", "Artist"), Recommendation.Context.GENERAL);
+        rec.setId(5L);
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(rec));
+
+        assertThatThrownBy(() -> service.submitFeedback(user, 5L, "like"))
+            .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void submitFeedback_invalidFeedbackType_throwsValidationError() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        assertThatThrownBy(() -> service.submitFeedback(user, 5L, "not_a_real_type"))
+            .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void submitFeedback_persistsTheFeedbackEventRegardlessOfType() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "less_of_genre");
+
+        ArgumentCaptor<RecommendationFeedback> captor = ArgumentCaptor.forClass(RecommendationFeedback.class);
+        verify(recommendationFeedbackRepository).save(captor.capture());
+        assertThat(captor.getValue().getFeedbackType()).isEqualTo("less_of_genre");
+        assertThat(captor.getValue().getUser()).isEqualTo(user);
+    }
+
+    @Test
+    void submitFeedback_lessOfGenre_recordsFeedbackButNeverTouchesWeights() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "less_of_genre");
+
+        verify(weightsRepository, never()).save(any());
+    }
+
+    @Test
+    void submitFeedback_like_createsPerUserRowClonedFromGlobalDefaultAndIncreasesSimilarityAndTaste() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "like");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        RecommendationWeights saved = captor.getValue();
+        assertThat(saved.getUser()).isEqualTo(user);
+        // Defaults 0.35/0.30/0.15/0.10 (total 0.90). Raw deltas: sim+0.01,
+        // taste+0.01 -> raw total 0.92, renormalized back to 0.90 by scaling
+        // every one of the 4 weights (including untouched ones) by 0.90/0.92.
+        assertThat(saved.getSimilarityWeight()).isCloseTo(0.3521739130, within(0.0000001));
+        assertThat(saved.getTasteWeight()).isCloseTo(0.3032608696, within(0.0000001));
+        assertThat(saved.getDiscoveryWeight()).isCloseTo(0.1467391304, within(0.0000001));
+        assertThat(saved.getPopularityWeight()).isCloseTo(0.0978260870, within(0.0000001));
+        // Total preserved (0.90), not forced to 1.0.
+        assertThat(saved.getSimilarityWeight() + saved.getTasteWeight()
+            + saved.getDiscoveryWeight() + saved.getPopularityWeight()).isCloseTo(0.90, within(0.0001));
+        // repetitionWeight is untouched by feedback and carried over from the clone.
+        assertThat(saved.getRepetitionWeight()).isEqualTo(0.10);
+    }
+
+    @Test
+    void submitFeedback_moreLikeThis_hasTheSameEffectAsLike() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "more_like_this");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        assertThat(captor.getValue().getSimilarityWeight()).isCloseTo(0.3521739130, within(0.0000001));
+        assertThat(captor.getValue().getTasteWeight()).isCloseTo(0.3032608696, within(0.0000001));
+    }
+
+    @Test
+    void submitFeedback_dislike_decreasesSimilarityAndTaste() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "dislike");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        // Raw: sim-0.01=0.34, taste-0.01=0.29 -> raw total 0.88, scaled by 0.90/0.88.
+        assertThat(captor.getValue().getSimilarityWeight()).isCloseTo(0.3477272727, within(0.0000001));
+        assertThat(captor.getValue().getTasteWeight()).isCloseTo(0.2965909091, within(0.0000001));
+    }
+
+    @Test
+    void submitFeedback_alreadyKnow_increasesDiscoveryWeight() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "already_know");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        // Raw: discovery+0.02=0.17 -> raw total 0.92, scaled by 0.90/0.92.
+        assertThat(captor.getValue().getDiscoveryWeight()).isCloseTo(0.1663043478, within(0.0000001));
+    }
+
+    @Test
+    void submitFeedback_tooSimilar_hasTheSameEffectAsAlreadyKnow() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "too_similar");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        assertThat(captor.getValue().getDiscoveryWeight()).isCloseTo(0.1663043478, within(0.0000001));
+    }
+
+    @Test
+    void submitFeedback_tooUnfamiliar_decreasesDiscoveryWeight() {
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "too_unfamiliar");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        // Raw: discovery-0.02=0.13 -> raw total 0.88, scaled by 0.90/0.88.
+        assertThat(captor.getValue().getDiscoveryWeight()).isCloseTo(0.1329545455, within(0.0000001));
+    }
+
+    @Test
+    void submitFeedback_secondFeedbackAdjustsTheExistingPerUserRowInsteadOfCloningAgain() {
+        RecommendationWeights existing = new RecommendationWeights();
+        existing.setUser(user);
+        existing.setSimilarityWeight(0.40);
+        existing.setTasteWeight(0.30);
+        existing.setDiscoveryWeight(0.15);
+        existing.setPopularityWeight(0.10);
+        existing.setRepetitionWeight(0.10);
+        when(weightsRepository.findByUser(user)).thenReturn(Optional.of(existing));
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "like");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        // existing total 0.95; raw sim+0.01=0.41 -> raw total 0.97, scaled by 0.95/0.97.
+        assertThat(captor.getValue().getSimilarityWeight()).isCloseTo(0.4015463918, within(0.0000001));
+        // Never queries findByUserIsNull for this path - only the first-ever feedback needs the clone.
+        verify(weightsRepository, never()).findByUserIsNull();
+    }
+
+    @Test
+    void submitFeedback_repeatedLikesClampSimilarityWeightAtTheMaximum() {
+        RecommendationWeights nearMax = new RecommendationWeights();
+        nearMax.setUser(user);
+        nearMax.setSimilarityWeight(0.599);
+        nearMax.setTasteWeight(0.20);
+        nearMax.setDiscoveryWeight(0.10);
+        nearMax.setPopularityWeight(0.10);
+        nearMax.setRepetitionWeight(0.10);
+        when(weightsRepository.findByUser(user)).thenReturn(Optional.of(nearMax));
+        when(recommendationRepository.findById(5L)).thenReturn(Optional.of(ownedRecommendation(5L)));
+
+        service.submitFeedback(user, 5L, "like");
+
+        ArgumentCaptor<RecommendationWeights> captor = ArgumentCaptor.forClass(RecommendationWeights.class);
+        verify(weightsRepository).save(captor.capture());
+        // similarityWeight would exceed MAX_WEIGHT (0.60) pre-renormalization,
+        // so it's clamped there before the proportional renormalization step.
+        // Post-renormalization it can dip slightly below 0.60 as the total is
+        // redistributed, but must never exceed it.
+        assertThat(captor.getValue().getSimilarityWeight()).isLessThanOrEqualTo(0.60);
     }
 }

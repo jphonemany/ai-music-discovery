@@ -54,7 +54,7 @@ All endpoints are on the Spring Boot backend and return JSON. The Python recomme
 |---|---|---|
 | GET | `/api/recommendations` | Current recommendation feed (paginated). |
 | POST | `/api/recommendations/generate` | Triggers a new generation pass; body may include a context filter (e.g. mood). |
-| POST | `/api/recommendations/{id}/feedback` | Body: `{ feedbackType: "like" \| "dislike" \| ... }` (FR-11). |
+| POST | `/api/recommendations/{id}/feedback` | Body: `{ feedbackType: "like" \| "dislike" \| "already_know" \| "too_similar" \| "too_unfamiliar" \| "more_like_this" \| "less_of_genre" }` (FR-11). Returns `204 No Content`. |
 
 ## 6. Playlist analysis
 
@@ -109,5 +109,6 @@ Note `discoveryScore: null` with an explanatory note rather than a fabricated nu
 ```json
 { "feedbackType": "too_similar" }
 ```
+Response: `204 No Content` on success (the effect is a weight adjustment on the user's own `recommendation_weights` row, not something the response body needs to echo back - see `recommendation-design.md` §10 for the exact rule).
 
 Full OpenAPI/Swagger generation (springdoc-openapi) will be wired in Stage 2 so this draft becomes a live, browsable spec rather than a static doc.

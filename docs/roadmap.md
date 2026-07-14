@@ -1,6 +1,6 @@
 # Development Roadmap
 
-Status: **Stage 10 complete.** Playlist health analysis (genre consistency, artist repetition, popularity balance, duplicates, discovery balance) runs live against a user's real Spotify playlists, cached per snapshot. Live end to end against a real Spotify account. 135 backend tests + 80 Python tests pass.
+Status: **Stage 11 complete.** Recommendations can now be given explicit feedback (like/dislike/already know it/too similar/too unfamiliar/more like this/less of this genre), which persists as `recommendation_feedback` and nudges the user's own `recommendation_weights` row per the documented rule in `recommendation-design.md` §10. Live end to end against a real Spotify account. 150 backend tests + 80 Python tests pass.
 
 | Stage | Covers | Status |
 |---|---|---|
@@ -14,7 +14,7 @@ Status: **Stage 10 complete.** Playlist health analysis (genre consistency, arti
 | 8 | NL playlist generation (§5) | ✅ Done |
 | 9 | Save generated playlists to Spotify | ✅ Done |
 | 10 | Playlist analyzer (§8) | ✅ Done |
-| 11 | Feedback & personalization loop | Not started |
+| 11 | Feedback & personalization loop | ✅ Done |
 | 12 | Taste history & comparisons | Not started |
 | 13 | Full test suite, caching, query optimization, metrics (`docs/project-metrics.md`) | Not started |
 | 14 | Deployment docs, diagrams, screenshots, demo script, resume bullets | Not started |
@@ -136,6 +136,15 @@ Status: **Stage 10 complete.** Playlist health analysis (genre consistency, arti
 - Also discovered mid-stage, unrelated to any of the above: the sandboxed dev environment itself (backend, frontend, recommendation-service, Docker Desktop, and a Postgres instance that turned out not to be tracked by either Docker or the Windows Postgres service) fully reset at one point, losing all locally-synced data. Nothing on the real Spotify account was affected (that data was only ever a local read cache); recovered by pointing `docker-compose`'s Postgres at the same port (`5434`) the backend already expected, avoiding a silent conflict with an unrelated native Postgres Windows service squatting the default `5432`.
 - Test count: 113 → 135 backend (`PlaylistAnalysisServiceTest`, `SpotifyApiClientTest` items-endpoint/pagination/episode-filtering cases, `SpotifyIngestionServiceTest` conflict-fallback case, `PlaylistControllerTest` analyze endpoint); Python: unchanged at 80 (this stage's Python work - `playlist_analysis.py`, `triangular_band_score` - was already fully covered before the live-verification bugs above surfaced, all of which were backend/frontend/config issues).
 
-## Next stage preview (Stage 11)
+## Stage 11 notes
 
-Feedback & personalization loop: capture explicit signals (thumbs up/down, skip, save) on recommendations and generated playlists, feed them back into `recommendation_weights` so the hybrid score's per-user weighting actually adapts over time instead of staying at its defaults.
+- `V7__recommendation_feedback.sql` adds `recommendation_feedback` (`recommendation_id`, `user_id`, `feedback_type`, `created_at`), matching the schema sketched back in Stage 1's `data-model.md`. No uniqueness constraint - a user can react to the same recommendation more than once, and each event applies its own independent weight adjustment rather than the row being an idempotent upsert.
+- The exact increment/decay rule that `recommendation-design.md` §9 had explicitly deferred to this stage is now written up in the new §10: each feedback event nudges `similarityWeight`/`tasteWeight`/`discoveryWeight` by a small fixed `STEP = 0.02` (split in half across two weights for `like`/`dislike`/`more_like_this`, full step to `discoveryWeight` for `already_know`/`too_similar`/`too_unfamiliar`), then clamps each of the four additive weights to `[0.05, 0.60]` and renormalizes them to preserve their *pre-adjustment total* - not a hardcoded `1.0` (see below). `less_of_genre` is recorded but applies no weight delta at all: none of the five scalar weights represents "genre," and candidate filtering (the other half of FR-11) isn't built yet, so fabricating a mapping for it would be exactly the kind of fake precision this project avoids elsewhere.
+- A user's first-ever feedback event creates their per-user `recommendation_weights` row by cloning the current global default's values (the global row itself is never mutated); `RecommendationService.currentWeights()`'s existing per-user-then-global-fallback lookup (built in Stage 6) picks the new row up automatically from that point on, with no separate wiring needed.
+- **One real bug found while finalizing the design, before any live testing:** the weight-adjustment renormalization was originally going to force the four additive weights back to a hardcoded `1.0` after every feedback event. Checking the actual seeded values in `V4__recommendations.sql` (`0.35 + 0.30 + 0.15 + 0.10 = 0.90`) against §3's own claim that they "sum to 1.0" turned up a pre-existing documentation/data mismatch from Stage 6. Forcing to `1.0` would have silently "fixed" that unrelated drift as a side effect of an unrelated feature; renormalizing to preserve whatever the real total is avoids that, and is equally correct for the formula's purposes since only the *ratio* between the four weights determines their relative influence on `recommendationScore`. §3's wording was corrected to match.
+- Verified live end to end against a real account: gave "more_like_this" feedback on a real recommendation, and the resulting `recommendation_weights` row (`user_id` populated, cloned from the then-current global default and adjusted) matched the hand-computed expected values from the unit tests exactly - `similarityWeight=0.3521739130434782`, `tasteWeight=0.3032608695652174`, `discoveryWeight=0.1467391304347826`, `popularityWeight=0.09782608695652174` - while the global default row (`user_id IS NULL`) was confirmed untouched.
+- Test count: 135 → 150 backend (`RecommendationServiceTest` gains 13 feedback/weight-adjustment cases covering all seven feedback types, ownership checks, invalid input, per-user row creation vs. reuse, and clamping at the weight boundary; `RecommendationControllerTest` gains 2 endpoint cases); Python: unchanged at 80 (this stage was backend/frontend-only - the feedback loop only changes *which* weights row `RecommendationService` loads, not anything on the Python ranking side).
+
+## Next stage preview (Stage 12)
+
+Taste history & comparisons: persist `taste_snapshots` over time (the table has existed since Stage 5 but nothing yet builds a history from it) and let a user compare their current taste profile against an earlier point in time - the first stage that's read-heavy on data this project has been accumulating since Stage 4 rather than computing everything fresh per request.

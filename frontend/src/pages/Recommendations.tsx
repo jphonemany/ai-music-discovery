@@ -1,11 +1,46 @@
 import { useEffect, useState } from "react";
-import { getRecommendations, generateRecommendations, type Recommendation } from "../api/recommendations";
+import {
+  getRecommendations,
+  generateRecommendations,
+  submitFeedback,
+  type Recommendation,
+  type FeedbackType,
+} from "../api/recommendations";
 
 function scorePercent(value: number): string {
   return `${Math.round(value * 100)}%`;
 }
 
+const FEEDBACK_OPTIONS: { type: FeedbackType; label: string }[] = [
+  { type: "like", label: "Like" },
+  { type: "more_like_this", label: "More like this" },
+  { type: "dislike", label: "Dislike" },
+  { type: "already_know", label: "Already know it" },
+  { type: "too_similar", label: "Too similar" },
+  { type: "too_unfamiliar", label: "Too unfamiliar" },
+  { type: "less_of_genre", label: "Less of this genre" },
+];
+
 function RecommendationCard({ rec }: { rec: Recommendation }) {
+  const [submitting, setSubmitting] = useState<FeedbackType | null>(null);
+  const [submitted, setSubmitted] = useState<FeedbackType | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+
+  async function handleFeedback(type: FeedbackType) {
+    setSubmitting(type);
+    setFeedbackError(null);
+    try {
+      await submitFeedback(rec.id, type);
+      setSubmitted(type);
+    } catch (err) {
+      console.error("Failed to submit feedback:", err);
+      const detail = (err as { response?: { data?: { message?: string; code?: string } } })?.response?.data;
+      setFeedbackError(`Couldn't submit feedback. ${detail?.message ?? detail?.code ?? String(err)}`);
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
   return (
     <li className="entity-row recommendation-row">
       {rec.track.imageUrl && <img className="thumb" src={rec.track.imageUrl} alt="" />}
@@ -28,6 +63,24 @@ function RecommendationCard({ rec }: { rec: Recommendation }) {
           <span>Novelty {scorePercent(rec.noveltyScore)}</span>
           <span>Confidence {scorePercent(rec.confidenceScore)}</span>
         </div>
+        {feedbackError && <p className="auth-error">{feedbackError}</p>}
+        {submitted ? (
+          <div className="recommendation-feedback-done">Thanks for your feedback!</div>
+        ) : (
+          <div className="recommendation-feedback">
+            {FEEDBACK_OPTIONS.map((option) => (
+              <button
+                key={option.type}
+                type="button"
+                className="feedback-button"
+                disabled={submitting !== null}
+                onClick={() => handleFeedback(option.type)}
+              >
+                {submitting === option.type ? "..." : option.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="recommendation-score">{scorePercent(rec.recommendationScore)}</div>
     </li>

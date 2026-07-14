@@ -301,6 +301,39 @@ body {
   align-self: center;
 }
 
+.recommendation-feedback {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.feedback-button {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.75rem;
+  background: #0f0f13;
+  color: #cfcfe6;
+  border: 1px solid #3a3a45;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.feedback-button:hover:not(:disabled) {
+  border-color: #1db954;
+  color: #1db954;
+}
+
+.feedback-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.recommendation-feedback-done {
+  margin-top: 0.6rem;
+  font-size: 0.75rem;
+  color: #1db954;
+}
+
 .prompt-textarea {
   display: block;
   width: 100%;

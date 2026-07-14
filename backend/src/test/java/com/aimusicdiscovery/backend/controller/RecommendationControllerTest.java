@@ -1,5 +1,6 @@
 package com.aimusicdiscovery.backend.controller;
 
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -99,5 +101,26 @@ class RecommendationControllerTest {
         mockMvc.perform(post("/api/recommendations/generate").with(authentication(AUTH)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[0].confidenceScore").value(0.9));
+    }
+
+    @Test
+    void feedback_delegatesToServiceAndReturnsNoContent() throws Exception {
+        User user = user();
+        when(currentUserService.require()).thenReturn(user);
+
+        mockMvc.perform(post("/api/recommendations/100/feedback").with(authentication(AUTH))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"feedbackType\":\"too_similar\"}"))
+            .andExpect(status().isNoContent());
+
+        verify(recommendationService).submitFeedback(user, 100L, "too_similar");
+    }
+
+    @Test
+    void feedback_withoutSession_isRejected() throws Exception {
+        mockMvc.perform(post("/api/recommendations/100/feedback")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"feedbackType\":\"like\"}"))
+            .andExpect(status().is4xxClientError());
     }
 }

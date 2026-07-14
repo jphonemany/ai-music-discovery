@@ -28,3 +28,16 @@ export async function generateRecommendations(): Promise<Recommendation[]> {
   const { data } = await apiClient.post<Recommendation[]>("/api/recommendations/generate");
   return data;
 }
+
+export type FeedbackType =
+  | "like"
+  | "dislike"
+  | "already_know"
+  | "too_similar"
+  | "too_unfamiliar"
+  | "more_like_this"
+  | "less_of_genre";
+
+export async function submitFeedback(recommendationId: number, feedbackType: FeedbackType): Promise<void> {
+  await apiClient.post(`/api/recommendations/${recommendationId}/feedback`, { feedbackType });
+}
