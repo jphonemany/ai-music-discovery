@@ -6,9 +6,11 @@ import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.aimusicdiscovery.backend.dto.PlaylistDetailDto;
+import com.aimusicdiscovery.backend.dto.PlaylistHealthReportDto;
 import com.aimusicdiscovery.backend.dto.PlaylistSummaryDto;
 import com.aimusicdiscovery.backend.dto.TrackDto;
 import com.aimusicdiscovery.backend.entity.Playlist;
@@ -16,6 +18,7 @@ import com.aimusicdiscovery.backend.entity.User;
 import com.aimusicdiscovery.backend.repository.PlaylistRepository;
 import com.aimusicdiscovery.backend.repository.PlaylistTrackRepository;
 import com.aimusicdiscovery.backend.security.CurrentUserService;
+import com.aimusicdiscovery.backend.service.PlaylistAnalysisService;
 import com.aimusicdiscovery.backend.service.SpotifyIngestionService;
 import com.aimusicdiscovery.backend.web.error.ApiException;
 
@@ -26,17 +29,20 @@ public class PlaylistController {
     private final SpotifyIngestionService ingestionService;
     private final PlaylistRepository playlistRepository;
     private final PlaylistTrackRepository playlistTrackRepository;
+    private final PlaylistAnalysisService playlistAnalysisService;
 
     public PlaylistController(
         CurrentUserService currentUserService,
         SpotifyIngestionService ingestionService,
         PlaylistRepository playlistRepository,
-        PlaylistTrackRepository playlistTrackRepository
+        PlaylistTrackRepository playlistTrackRepository,
+        PlaylistAnalysisService playlistAnalysisService
     ) {
         this.currentUserService = currentUserService;
         this.ingestionService = ingestionService;
         this.playlistRepository = playlistRepository;
         this.playlistTrackRepository = playlistTrackRepository;
+        this.playlistAnalysisService = playlistAnalysisService;
     }
 
     @GetMapping("/api/playlists")
@@ -71,5 +77,12 @@ public class PlaylistController {
             .map(pt -> TrackDto.from(pt.getTrack()))
             .collect(Collectors.toList());
         return new PlaylistDetailDto(PlaylistSummaryDto.from(updated), tracks);
+    }
+
+    /** Returns (or serves cached) health analysis, keyed by the playlist's current snapshot_id (api-contract.md §6, FR-9). */
+    @PostMapping("/api/playlists/{playlistId}/analyze")
+    public PlaylistHealthReportDto analyzePlaylist(@PathVariable Long playlistId) {
+        User user = currentUserService.require();
+        return playlistAnalysisService.analyze(user, playlistId);
     }
 }

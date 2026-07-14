@@ -32,7 +32,11 @@ public class PlaylistTrack {
     @JoinColumn(name = "playlist_id")
     private Playlist playlist;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    // EAGER (SQL JOIN, no @BatchSize needed): PlaylistController/PlaylistAnalysisService
+    // read pt.getTrack() outside the syncing transaction (open-in-view is off),
+    // and a LAZY proxy here throws LazyInitializationException at that point -
+    // found live, same bug class already fixed for Artist.genres/Recommendation.track.
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "track_id")
     private Track track;
 

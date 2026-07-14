@@ -3,6 +3,7 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.explanations import ExplanationRequest, ExplanationResponse, generate_explanation
+from app.playlist_analysis import PlaylistAnalysisRequest, PlaylistAnalysisResponse, analyze_playlist
 from app.prompt_parser import PlaylistPreferences, parse_prompt
 from app.recommendations import RankRequest, RankResponse, generate_recommendations
 
@@ -35,3 +36,8 @@ async def generate_explanation_endpoint(request: ExplanationRequest) -> Explanat
 @app.post("/prompt/parse")
 async def parse_prompt_endpoint(request: PromptParseRequest) -> PlaylistPreferences:
     return await parse_prompt(request.prompt)
+
+
+@app.post("/playlists/analyze")
+async def analyze_playlist_endpoint(request: PlaylistAnalysisRequest) -> PlaylistAnalysisResponse:
+    return await analyze_playlist(request)

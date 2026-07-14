@@ -42,10 +42,10 @@ class SpotifyApiClientTest {
 
     @Test
     void getTopArtists_retriesOnceWhenRetryAfterIsShort() {
-        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=50"))
+        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=10"))
             .andExpect(method(HttpMethod.GET))
             .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", "1"));
-        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=50"))
+        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=10"))
             .andExpect(method(HttpMethod.GET))
             .andRespond(withSuccess(
                 "{\"items\":[{\"id\":\"a1\",\"name\":\"Test Artist\",\"genres\":[\"j-rock\"],\"popularity\":70}],"
@@ -61,7 +61,7 @@ class SpotifyApiClientTest {
 
     @Test
     void getTopArtists_givesUpWhenRetryAfterExceedsThreshold() {
-        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=50"))
+        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=10"))
             .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", "60"));
 
         assertThatThrownBy(() -> client.getTopArtists("token", "medium_term"))
@@ -79,7 +79,7 @@ class SpotifyApiClientTest {
     void getTopArtists_returnsEmptyPageOn403InsteadOfThrowing() {
         // Spotify returns 403 (not an empty 200) when there's no listening-affinity
         // data to compute top items from - treated as "no data yet", not an error.
-        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=50"))
+        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=10"))
             .andRespond(withStatus(HttpStatus.FORBIDDEN)
                 .body("{\"error\":{\"status\":403,\"message\":\"Forbidden\"}}")
                 .contentType(MediaType.APPLICATION_JSON));
@@ -92,7 +92,7 @@ class SpotifyApiClientTest {
 
     @Test
     void getTopArtists_mapsExpiredTokenTo401() {
-        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=50"))
+        mockServer.expect(requestTo("https://api.spotify.com/v1/me/top/artists?time_range=medium_term&limit=10"))
             .andRespond(withStatus(HttpStatus.UNAUTHORIZED));
 
         assertThatThrownBy(() -> client.getTopArtists("expired-token", "medium_term"))
@@ -218,5 +218,86 @@ class SpotifyApiClientTest {
 
         assertThat(snapshotId).isEqualTo("snap2");
         mockServer.verify();
+    }
+
+    @Test
+    void getAllPlaylistTracks_readsFromTheItemsEndpointNotTheDeprecatedTracksEndpoint() {
+        // The old GET /playlists/{id}/tracks endpoint returns a bare 403 for
+        // every playlist on this Development Mode app (found live) - the
+        // renamed GET /playlists/{id}/items endpoint (read counterpart of the
+        // already-documented POST .../items rename) works, with the entry's
+        // nested content key renamed from `track` to `item` too.
+        mockServer.expect(requestTo("https://api.spotify.com/v1/playlists/playlist123/items?limit=100&offset=0"))
+            .andExpect(method(HttpMethod.GET))
+            .andRespond(withSuccess(
+                "{\"items\":[{\"item\":{\"id\":\"t1\",\"name\":\"Song One\"}}]}",
+                MediaType.APPLICATION_JSON));
+
+        List<SpotifyTrack> tracks = client.getAllPlaylistTracks("token", "playlist123");
+
+        assertThat(tracks).extracting(SpotifyTrack::id).containsExactly("t1");
+        mockServer.verify();
+    }
+
+    @Test
+    void getAllPlaylistTracks_skipsPodcastEpisodes() {
+        mockServer.expect(requestTo("https://api.spotify.com/v1/playlists/playlist123/items?limit=100&offset=0"))
+            .andRespond(withSuccess(
+                "{\"items\":["
+                    + "{\"item\":{\"id\":\"t1\",\"name\":\"Song One\",\"episode\":false}},"
+                    + "{\"item\":{\"id\":\"e1\",\"name\":\"Episode One\",\"episode\":true}}"
+                    + "]}",
+                MediaType.APPLICATION_JSON));
+
+        List<SpotifyTrack> tracks = client.getAllPlaylistTracks("token", "playlist123");
+
+        assertThat(tracks).extracting(SpotifyTrack::id).containsExactly("t1");
+        mockServer.verify();
+    }
+
+    @Test
+    void getAllPlaylistTracks_paginatesByOffsetWhenAPageIsFull() {
+        mockServer.expect(requestTo("https://api.spotify.com/v1/playlists/playlist123/items?limit=100&offset=0"))
+            .andRespond(withSuccess(fullPageOfTracksJson(100, "a"), MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.spotify.com/v1/playlists/playlist123/items?limit=100&offset=100"))
+            .andRespond(withSuccess(
+                "{\"items\":[{\"item\":{\"id\":\"b1\",\"name\":\"Last Song\"}}]}",
+                MediaType.APPLICATION_JSON));
+
+        List<SpotifyTrack> tracks = client.getAllPlaylistTracks("token", "playlist123");
+
+        assertThat(tracks).hasSize(101);
+        assertThat(tracks.get(100).id()).isEqualTo("b1");
+        mockServer.verify();
+    }
+
+    @Test
+    void getAllPlaylistTracks_stopsEarlyIfPaginationStopsAdvancing() {
+        // Regression test for a bug found live: an earlier implementation's
+        // offset param was silently ignored by Spotify for a different
+        // endpoint shape, so every "page" returned the same 100 tracks - the
+        // loop only stopped at MAX_PAGES, writing 4000 duplicate rows for a
+        // real ~100-track playlist. This asserts the same-page-twice guard
+        // stops after the second (repeated) page instead of paging further.
+        mockServer.expect(requestTo("https://api.spotify.com/v1/playlists/playlist123/items?limit=100&offset=0"))
+            .andRespond(withSuccess(fullPageOfTracksJson(100, "a"), MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.spotify.com/v1/playlists/playlist123/items?limit=100&offset=100"))
+            .andRespond(withSuccess(fullPageOfTracksJson(100, "a"), MediaType.APPLICATION_JSON));
+
+        List<SpotifyTrack> tracks = client.getAllPlaylistTracks("token", "playlist123");
+
+        assertThat(tracks).hasSize(100);
+        mockServer.verify();
+    }
+
+    private String fullPageOfTracksJson(int count, String idPrefix) {
+        StringBuilder items = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                items.append(',');
+            }
+            items.append("{\"item\":{\"id\":\"").append(idPrefix).append(i).append("\",\"name\":\"Song\"}}");
+        }
+        return "{\"items\":[" + items + "]}";
     }
 }

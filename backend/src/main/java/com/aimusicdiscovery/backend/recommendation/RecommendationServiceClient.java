@@ -11,6 +11,8 @@ import org.springframework.web.client.RestClientException;
 
 import com.aimusicdiscovery.backend.recommendation.dto.ExplanationRequestDto;
 import com.aimusicdiscovery.backend.recommendation.dto.ExplanationResponseDto;
+import com.aimusicdiscovery.backend.recommendation.dto.PlaylistAnalysisRequestDto;
+import com.aimusicdiscovery.backend.recommendation.dto.PlaylistAnalysisResponseDto;
 import com.aimusicdiscovery.backend.recommendation.dto.PlaylistPreferencesDto;
 import com.aimusicdiscovery.backend.recommendation.dto.PromptParseRequestDto;
 import com.aimusicdiscovery.backend.recommendation.dto.RankRequest;
@@ -73,6 +75,25 @@ public class RecommendationServiceClient {
         } catch (RestClientException e) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "RECOMMENDATION_SERVICE_UNAVAILABLE",
                 "The recommendation service is unavailable: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Best-effort, like generateExplanation(): this only covers 2 of the 5
+     * health-score components (genre consistency, near-duplicates), so a
+     * meaningful partial score is still possible without it - callers fall
+     * back to genreConsistency=null+note and exact-duplicate-only detection.
+     */
+    public Optional<PlaylistAnalysisResponseDto> analyzePlaylistContent(PlaylistAnalysisRequestDto request) {
+        try {
+            return Optional.ofNullable(recommendationServiceRestClient.post()
+                .uri("/playlists/analyze")
+                .body(request)
+                .retrieve()
+                .body(PlaylistAnalysisResponseDto.class));
+        } catch (RestClientException e) {
+            log.info("Playlist content analysis (genre consistency, near-duplicates) unavailable: {}", e.getMessage());
+            return Optional.empty();
         }
     }
 }

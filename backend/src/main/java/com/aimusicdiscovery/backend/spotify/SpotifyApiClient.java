@@ -1,8 +1,10 @@
 package com.aimusicdiscovery.backend.spotify;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -23,6 +25,7 @@ import com.aimusicdiscovery.backend.spotify.dto.SpotifyCreatePlaylistRequest;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyCursorPage;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPage;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPlaylistCreated;
+import com.aimusicdiscovery.backend.spotify.dto.SpotifyPlaylistPlayableItem;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyPlaylistTrackItem;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifyRecentlyPlayedItem;
 import com.aimusicdiscovery.backend.spotify.dto.SpotifySearchResponse;
@@ -63,13 +66,20 @@ public class SpotifyApiClient {
      * confirming it's a data-availability response, not an auth/scope problem.
      * Treated as "no top items yet" rather than an error.
      */
+    // Capped at 10 per section (top artists/tracks/recently-played) rather
+    // than Spotify's max of 50 - each item fetched here also triggers a
+    // genre-backfill lookup and DB upsert, so a smaller page keeps a single
+    // Library page load lightweight rather than syncing 50 items across 3
+    // sections (150 rows) on every visit.
+    private static final int LIBRARY_SECTION_LIMIT = 10;
+
     public SpotifyPage<SpotifyArtist> getTopArtists(String accessToken, String timeRange) {
-        String uri = "/me/top/artists?time_range=" + timeRange + "&limit=50";
+        String uri = "/me/top/artists?time_range=" + timeRange + "&limit=" + LIBRARY_SECTION_LIMIT;
         try {
             return get(uri, accessToken, new ParameterizedTypeReference<>() {});
         } catch (ApiException e) {
             if (e.getStatus() == HttpStatus.FORBIDDEN) {
-                return new SpotifyPage<>(List.of(), null, 0, 50, 0);
+                return new SpotifyPage<>(List.of(), null, 0, LIBRARY_SECTION_LIMIT, 0);
             }
             throw e;
         }
@@ -77,20 +87,20 @@ public class SpotifyApiClient {
 
     /** See getTopArtists - same "no affinity data yet" 403 handling. */
     public SpotifyPage<SpotifyTrack> getTopTracks(String accessToken, String timeRange) {
-        String uri = "/me/top/tracks?time_range=" + timeRange + "&limit=50";
+        String uri = "/me/top/tracks?time_range=" + timeRange + "&limit=" + LIBRARY_SECTION_LIMIT;
         try {
             return get(uri, accessToken, new ParameterizedTypeReference<>() {});
         } catch (ApiException e) {
             if (e.getStatus() == HttpStatus.FORBIDDEN) {
-                return new SpotifyPage<>(List.of(), null, 0, 50, 0);
+                return new SpotifyPage<>(List.of(), null, 0, LIBRARY_SECTION_LIMIT, 0);
             }
             throw e;
         }
     }
 
-    /** Spotify caps this at the 50 most recent plays total - no deeper history is available. */
+    /** Spotify caps this at the 50 most recent plays total, but we only pull the last 10 here (see LIBRARY_SECTION_LIMIT). */
     public SpotifyCursorPage<SpotifyRecentlyPlayedItem> getRecentlyPlayed(String accessToken) {
-        String uri = "/me/player/recently-played?limit=50";
+        String uri = "/me/player/recently-played?limit=" + LIBRARY_SECTION_LIMIT;
         return get(uri, accessToken, new ParameterizedTypeReference<>() {});
     }
 
@@ -116,21 +126,55 @@ public class SpotifyApiClient {
         return all;
     }
 
-    /** Follows pagination across all tracks in one playlist, up to the safety cap. Skips removed/local tracks (null). */
+    /**
+     * Follows pagination across all tracks in one playlist, up to the safety cap.
+     * Skips removed/local tracks and podcast episodes (playlists can hold both).
+     * Reads from the dedicated GET /playlists/{id}/items endpoint - the read
+     * counterpart of the POST /playlists/{id}/items rename already documented
+     * in spotify-api-assessment.md (the old .../tracks paths for both read and
+     * write are deprecated). Found live: an earlier attempt at reading tracks
+     * via the embedded `items` field on GET /playlists/{id} (with our own
+     * offset param) silently ignored the offset and kept re-returning the
+     * same first page, which - combined with the size()==100 "page is full,
+     * keep going" check below - ran all the way to MAX_PAGES and wrote 4000
+     * duplicate rows for a real ~100-track playlist. The `seenTrackIds` guard
+     * stays as a backstop against that same failure mode recurring for any
+     * other reason.
+     */
     public List<SpotifyTrack> getAllPlaylistTracks(String accessToken, String playlistId) {
         List<SpotifyTrack> all = new ArrayList<>();
-        String uri = "/playlists/" + playlistId + "/tracks?limit=100";
+        Set<String> seenTrackIds = new HashSet<>();
+        int offset = 0;
         int pages = 0;
-        while (uri != null && pages++ < MAX_PAGES) {
+        while (pages++ < MAX_PAGES) {
+            String uri = "/playlists/" + playlistId + "/items?limit=100&offset=" + offset;
             SpotifyPage<SpotifyPlaylistTrackItem> page =
                 get(uri, accessToken, new ParameterizedTypeReference<SpotifyPage<SpotifyPlaylistTrackItem>>() {});
-            if (page.items() != null) {
-                page.items().stream()
-                    .map(SpotifyPlaylistTrackItem::track)
-                    .filter(t -> t != null && t.id() != null)
-                    .forEach(all::add);
+            if (page == null || page.items() == null || page.items().isEmpty()) {
+                break;
             }
-            uri = page.next();
+            boolean allAlreadySeen = page.items().stream()
+                .map(SpotifyPlaylistTrackItem::item)
+                .filter(item -> item != null && item.id() != null)
+                .allMatch(item -> seenTrackIds.contains(item.id()));
+            if (allAlreadySeen) {
+                log.warn("getAllPlaylistTracks: page at offset {} for playlist {} returned only "
+                    + "already-seen tracks - pagination isn't advancing, stopping early", offset, playlistId);
+                break;
+            }
+            page.items().stream()
+                .map(SpotifyPlaylistTrackItem::item)
+                .filter(item -> item != null && item.id() != null)
+                .forEach(item -> seenTrackIds.add(item.id()));
+            page.items().stream()
+                .map(SpotifyPlaylistTrackItem::item)
+                .filter(item -> item != null && item.id() != null && item.isTrack())
+                .map(SpotifyPlaylistPlayableItem::toTrack)
+                .forEach(all::add);
+            if (page.items().size() < 100) {
+                break;
+            }
+            offset += 100;
         }
         return all;
     }
@@ -270,9 +314,14 @@ public class SpotifyApiClient {
                 .onStatus(status -> status.value() == 403, (req, res) -> {
                     // Callers that expect this (getTopArtists/getTopTracks) catch
                     // FORBIDDEN specifically and degrade to an empty result; every
-                    // other caller lets it propagate as a real error.
+                    // other caller lets it propagate as a real error. Spotify's error
+                    // body usually has a specific reason (e.g. restricted content) -
+                    // surface it instead of a generic "Forbidden" so this is actually
+                    // diagnosable instead of a guessing game.
+                    String body = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    log.warn("Spotify 403 for {} {}: {}", req.getMethod(), req.getURI(), body);
                     throw new ApiException(HttpStatus.FORBIDDEN, "SPOTIFY_UPSTREAM_ERROR",
-                        "Spotify returned 403 Forbidden for this request.");
+                        "Spotify returned 403 Forbidden for this request: " + body);
                 })
                 .body(type);
         } catch (SpotifyRateLimitException | ApiException e) {

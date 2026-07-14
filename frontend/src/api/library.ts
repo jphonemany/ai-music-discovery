@@ -44,6 +44,22 @@ export interface PlaylistDetail {
 
 export type TimeRange = "short_term" | "medium_term" | "long_term";
 
+export interface PlaylistHealthReport {
+  healthScore: number;
+  genreConsistencyScore: number | null;
+  genreConsistencyNote: string | null;
+  topGenres: string[];
+  artistRepetitionScore: number;
+  popularityBalanceScore: number | null;
+  popularityBalanceNote: string | null;
+  duplicateRateScore: number;
+  duplicateCount: number;
+  discoveryBalanceScore: number;
+  strengths: string[];
+  weaknesses: string[];
+  suggestions: string[];
+}
+
 export async function getTopArtists(range: TimeRange): Promise<Artist[]> {
   const { data } = await apiClient.get<Artist[]>("/api/users/me/top-artists", { params: { range } });
   return data;
@@ -66,5 +82,10 @@ export async function getPlaylists(): Promise<PlaylistSummary[]> {
 
 export async function getPlaylistDetail(id: number): Promise<PlaylistDetail> {
   const { data } = await apiClient.get<PlaylistDetail>(`/api/playlists/${id}`);
+  return data;
+}
+
+export async function analyzePlaylist(id: number): Promise<PlaylistHealthReport> {
+  const { data } = await apiClient.post<PlaylistHealthReport>(`/api/playlists/${id}/analyze`);
   return data;
 }

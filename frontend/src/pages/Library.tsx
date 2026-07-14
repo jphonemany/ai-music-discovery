@@ -5,11 +5,13 @@ import {
   getRecentlyPlayed,
   getPlaylists,
   getPlaylistDetail,
+  analyzePlaylist,
   type Artist,
   type Track,
   type RecentlyPlayedItem,
   type PlaylistSummary,
   type PlaylistDetail,
+  type PlaylistHealthReport,
   type TimeRange,
 } from "../api/library";
 
@@ -28,6 +30,11 @@ export function Library() {
   const [selectedPlaylist, setSelectedPlaylist] = useState<PlaylistDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [healthReport, setHealthReport] = useState<PlaylistHealthReport | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [playlistDetailError, setPlaylistDetailError] = useState<string | null>(null);
+  const [playlistsError, setPlaylistsError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -49,13 +56,52 @@ export function Library() {
 
   useEffect(() => {
     getRecentlyPlayed().then(setRecent).catch(() => setRecent([]));
-    getPlaylists().then(setPlaylists).catch(() => setPlaylists([]));
+    setPlaylistsError(null);
+    getPlaylists()
+      .then(setPlaylists)
+      .catch((err) => {
+        console.error("Failed to load playlists:", err);
+        const detail = err?.response
+          ? `HTTP ${err.response.status}: ${err.response.data?.message ?? err.response.data?.code ?? JSON.stringify(err.response.data)}`
+          : err?.message ?? String(err);
+        setPlaylistsError(`Couldn't load playlists. ${detail}`);
+        setPlaylists([]);
+      });
   }, []);
 
   async function openPlaylist(id: number) {
     setSelectedPlaylist(null);
-    const detail = await getPlaylistDetail(id);
-    setSelectedPlaylist(detail);
+    setHealthReport(null);
+    setAnalyzeError(null);
+    setPlaylistDetailError(null);
+    try {
+      const detail = await getPlaylistDetail(id);
+      setSelectedPlaylist(detail);
+    } catch (err: any) {
+      console.error("Failed to load playlist detail:", err);
+      const detail = err?.response
+        ? `HTTP ${err.response.status}: ${err.response.data?.message ?? err.response.data?.code ?? JSON.stringify(err.response.data)}`
+        : err?.message ?? String(err);
+      setPlaylistDetailError(`Couldn't open this playlist. ${detail}`);
+    }
+  }
+
+  async function analyzeSelectedPlaylist() {
+    if (!selectedPlaylist) return;
+    setAnalyzing(true);
+    setAnalyzeError(null);
+    try {
+      const report = await analyzePlaylist(selectedPlaylist.playlist.id);
+      setHealthReport(report);
+    } catch (err: any) {
+      console.error("Failed to analyze playlist:", err);
+      const detail = err?.response
+        ? `HTTP ${err.response.status}: ${err.response.data?.message ?? err.response.data?.code ?? JSON.stringify(err.response.data)}`
+        : err?.message ?? String(err);
+      setAnalyzeError(`Couldn't analyze this playlist. ${detail}`);
+    } finally {
+      setAnalyzing(false);
+    }
   }
 
   return (
@@ -143,6 +189,7 @@ export function Library() {
 
       <section className="status-card">
         <h2>Playlists</h2>
+        {playlistsError && <p className="auth-error">{playlistsError}</p>}
         <ul className="entity-list">
           {playlists?.map((p) => (
             <li key={p.id} className="entity-row clickable" onClick={() => openPlaylist(p.id)}>
@@ -154,9 +201,98 @@ export function Library() {
           ))}
         </ul>
 
+        {playlistDetailError && <p className="auth-error">{playlistDetailError}</p>}
+
         {selectedPlaylist && (
           <div className="playlist-detail">
             <h3>{selectedPlaylist.playlist.name}</h3>
+
+            <button type="button" onClick={analyzeSelectedPlaylist} disabled={analyzing}>
+              {analyzing ? "Analyzing..." : "Analyze Health"}
+            </button>
+            {analyzeError && <p className="auth-error">{analyzeError}</p>}
+
+            {healthReport && (
+              <div className="health-report">
+                <h4>Health Score: {healthReport.healthScore}/100</h4>
+                <ul className="entity-list">
+                  <li className="entity-row">
+                    <div>
+                      <div className="entity-title">Genre Consistency</div>
+                      <div className="entity-subtitle">
+                        {healthReport.genreConsistencyScore !== null
+                          ? `${healthReport.genreConsistencyScore}/100 - ${healthReport.topGenres.join(", ") || "no top genres"}`
+                          : healthReport.genreConsistencyNote}
+                      </div>
+                    </div>
+                  </li>
+                  <li className="entity-row">
+                    <div>
+                      <div className="entity-title">Artist Repetition</div>
+                      <div className="entity-subtitle">{healthReport.artistRepetitionScore}/100</div>
+                    </div>
+                  </li>
+                  <li className="entity-row">
+                    <div>
+                      <div className="entity-title">Popularity Balance</div>
+                      <div className="entity-subtitle">
+                        {healthReport.popularityBalanceScore !== null
+                          ? `${healthReport.popularityBalanceScore}/100`
+                          : healthReport.popularityBalanceNote}
+                      </div>
+                    </div>
+                  </li>
+                  <li className="entity-row">
+                    <div>
+                      <div className="entity-title">Duplicates</div>
+                      <div className="entity-subtitle">
+                        {healthReport.duplicateRateScore}/100 ({healthReport.duplicateCount} found)
+                      </div>
+                    </div>
+                  </li>
+                  <li className="entity-row">
+                    <div>
+                      <div className="entity-title">Discovery Balance</div>
+                      <div className="entity-subtitle">{healthReport.discoveryBalanceScore}/100</div>
+                    </div>
+                  </li>
+                </ul>
+
+                {healthReport.strengths.length > 0 && (
+                  <>
+                    <h4>Strengths</h4>
+                    <ul>
+                      {healthReport.strengths.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+
+                {healthReport.weaknesses.length > 0 && (
+                  <>
+                    <h4>Weaknesses</h4>
+                    <ul>
+                      {healthReport.weaknesses.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+
+                {healthReport.suggestions.length > 0 && (
+                  <>
+                    <h4>Suggestions</h4>
+                    <ul>
+                      {healthReport.suggestions.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
+
             <ol className="entity-list">
               {selectedPlaylist.tracks.map((t, i) => (
                 <li key={`${t.id}-${i}`} className="entity-row">

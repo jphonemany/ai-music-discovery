@@ -8,6 +8,7 @@ from app.scoring import (
     novelty_from_hop_distance,
     popularity_score,
     reciprocal_rank_weights,
+    triangular_band_score,
     weighted_tag_overlap,
 )
 
@@ -125,3 +126,25 @@ def test_genre_vocal_bonus_no_match_is_zero():
 
 def test_genre_vocal_bonus_no_preferences_is_zero():
     assert genre_vocal_bonus(["pop"], [], None) == 0.0
+
+
+def test_triangular_band_score_peaks_inside_the_band():
+    assert triangular_band_score(0.6, 0.6, 0.8) == 1.0
+    assert triangular_band_score(0.7, 0.6, 0.8) == 1.0
+    assert triangular_band_score(0.8, 0.6, 0.8) == 1.0
+
+
+def test_triangular_band_score_ramps_up_below_the_band():
+    assert triangular_band_score(0.3, 0.6, 0.8) == pytest.approx(0.5)
+    assert triangular_band_score(0.0, 0.6, 0.8) == 0.0
+
+
+def test_triangular_band_score_ramps_down_above_the_band():
+    # (1.0 - 0.8) / (1.0 - 0.8) = 1.0 -> 1 - 1.0 = 0.0
+    assert triangular_band_score(1.0, 0.6, 0.8) == 0.0
+    # (0.9 - 0.8) / (1.0 - 0.8) = 0.5 -> 1 - 0.5 = 0.5
+    assert triangular_band_score(0.9, 0.6, 0.8) == pytest.approx(0.5)
+
+
+def test_triangular_band_score_high_of_one_never_ramps_down():
+    assert triangular_band_score(1.0, 0.6, 1.0) == 1.0

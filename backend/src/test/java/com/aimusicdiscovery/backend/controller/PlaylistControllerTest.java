@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -21,11 +22,13 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.aimusicdiscovery.backend.config.SecurityConfig;
+import com.aimusicdiscovery.backend.dto.PlaylistHealthReportDto;
 import com.aimusicdiscovery.backend.entity.Playlist;
 import com.aimusicdiscovery.backend.entity.User;
 import com.aimusicdiscovery.backend.repository.PlaylistRepository;
 import com.aimusicdiscovery.backend.repository.PlaylistTrackRepository;
 import com.aimusicdiscovery.backend.security.CurrentUserService;
+import com.aimusicdiscovery.backend.service.PlaylistAnalysisService;
 import com.aimusicdiscovery.backend.service.SpotifyIngestionService;
 
 @WebMvcTest(controllers = PlaylistController.class)
@@ -49,6 +52,9 @@ class PlaylistControllerTest {
 
     @MockBean
     private PlaylistTrackRepository playlistTrackRepository;
+
+    @MockBean
+    private PlaylistAnalysisService playlistAnalysisService;
 
     private static final Authentication AUTH = new UsernamePasswordAuthenticationToken(
         3L, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
@@ -115,5 +121,20 @@ class PlaylistControllerTest {
         mockMvc.perform(get("/api/playlists/7").with(authentication(AUTH)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.playlist.name").value("Playlist Three"));
+    }
+
+    @Test
+    void analyzePlaylist_delegatesToServiceAndReturnsReport() throws Exception {
+        User user = new User("spotify-user-3");
+        user.setId(3L);
+        when(currentUserService.require()).thenReturn(user);
+        PlaylistHealthReportDto report = new PlaylistHealthReportDto(
+            82, 90, null, List.of("pop"), 75, 88, null, 100, 0, 70, List.of(), List.of(), List.of());
+        when(playlistAnalysisService.analyze(user, 7L)).thenReturn(report);
+
+        mockMvc.perform(post("/api/playlists/7/analyze").with(authentication(AUTH)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.healthScore").value(82))
+            .andExpect(jsonPath("$.genreConsistencyScore").value(90));
     }
 }

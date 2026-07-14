@@ -125,6 +125,22 @@ def _vocal_tag_matches(tag: str, vocal_preference: str) -> bool:
     return bool(descriptor) and descriptor in tag and "vocal" in tag
 
 
+def triangular_band_score(value: float, low: float, high: float) -> float:
+    """Peaks at 1.0 for value in [low, high], ramping linearly down to 0.0 at
+    the extremes (0.0 below, 1.0 above) - used wherever a metric is "bad" at
+    both ends, not just below a threshold (recommendation-design.md §8:
+    genreConsistency peaks at 60-80% top-genre coverage - both a
+    single-genre playlist and a no-two-tracks-share-a-genre playlist score
+    low, for different reasons)."""
+    if value < low:
+        return value / low if low > 0 else 1.0
+    if value <= high:
+        return 1.0
+    if high >= 1.0:
+        return 1.0
+    return max(0.0, 1.0 - (value - high) / (1.0 - high))
+
+
 def confidence_scores(scores: list[float]) -> list[float]:
     """Normalized margin between each score and the batch's median - a
     low-confidence pick is one that barely made the cut. Defined per-batch,

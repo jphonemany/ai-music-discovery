@@ -17,6 +17,8 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import com.aimusicdiscovery.backend.entity.Artist;
 import com.aimusicdiscovery.backend.entity.ListeningEvent;
@@ -47,6 +49,7 @@ class SpotifyIngestionServiceTest {
     private ListeningEventRepository listeningEventRepository;
     private PlaylistRepository playlistRepository;
     private PlaylistTrackRepository playlistTrackRepository;
+    private PlatformTransactionManager transactionManager;
     private SpotifyIngestionService service;
     private User user;
 
@@ -60,10 +63,16 @@ class SpotifyIngestionServiceTest {
         listeningEventRepository = mock(ListeningEventRepository.class);
         playlistRepository = mock(PlaylistRepository.class);
         playlistTrackRepository = mock(PlaylistTrackRepository.class);
+        transactionManager = mock(PlatformTransactionManager.class);
 
         service = new SpotifyIngestionService(
             spotifyApiClient, spotifyTokenService, artistRepository, genreRepository,
-            trackRepository, listeningEventRepository, playlistRepository, playlistTrackRepository);
+            trackRepository, listeningEventRepository, playlistRepository, playlistTrackRepository,
+            transactionManager, null);
+        // Plain unit test, no Spring context/AOP proxy - "self" would normally be
+        // that proxy (see SpotifyIngestionService's class javadoc), so point it
+        // back at the same real instance instead of leaving it null.
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "self", service);
 
         user = new User("spotify-user-1");
         user.setId(1L);
@@ -100,6 +109,34 @@ class SpotifyIngestionServiceTest {
 
         // First sync creates a new row; second sync updates the existing one in place.
         verify(listeningEventRepository, times(1)).save(any(ListeningEvent.class));
+    }
+
+    @Test
+    void upsertTrack_concurrentInsertConflict_fallsBackToTheRowTheOtherRequestWrote() {
+        // Simulates two concurrent requests upserting the same brand-new Spotify
+        // track: findBySpotifyTrackId sees "not found" for both, but only one
+        // insert can win at the DB level - the loser must adopt the winner's row
+        // instead of retrying its own insert (see SpotifyIngestionService
+        // .insertIfAbsent for why a plain in-JVM lock isn't the fix here).
+        SpotifyTrack spotifyTrack = trackOf("t1", "Song One", "a1", "Artist One");
+        Track winnerTrack = new Track("t1", "Song One", "Artist One");
+        winnerTrack.setId(99L);
+
+        when(trackRepository.findBySpotifyTrackId("t1"))
+            .thenReturn(Optional.empty())
+            .thenReturn(Optional.of(winnerTrack));
+        when(trackRepository.save(any(Track.class))).thenAnswer(inv -> {
+            Track track = inv.getArgument(0);
+            if (track.getId() == null) {
+                throw new DataIntegrityViolationException("duplicate key value violates unique constraint");
+            }
+            return track;
+        });
+
+        Track result = service.upsertTrack(spotifyTrack);
+
+        assertThat(result.getId()).isEqualTo(99L);
+        assertThat(result.getTitle()).isEqualTo("Song One");
     }
 
     @Test
