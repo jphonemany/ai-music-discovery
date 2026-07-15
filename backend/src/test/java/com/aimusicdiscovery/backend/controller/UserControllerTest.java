@@ -1,9 +1,12 @@
 package com.aimusicdiscovery.backend.controller;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -24,6 +27,7 @@ import com.aimusicdiscovery.backend.entity.Artist;
 import com.aimusicdiscovery.backend.entity.ListeningEvent;
 import com.aimusicdiscovery.backend.entity.Track;
 import com.aimusicdiscovery.backend.entity.User;
+import com.aimusicdiscovery.backend.repository.UserRepository;
 import com.aimusicdiscovery.backend.security.CurrentUserService;
 import com.aimusicdiscovery.backend.service.SpotifyIngestionService;
 
@@ -42,6 +46,9 @@ class UserControllerTest {
 
     @MockBean
     private SpotifyIngestionService ingestionService;
+
+    @MockBean
+    private UserRepository userRepository;
 
     private static final Authentication AUTH = new UsernamePasswordAuthenticationToken(
         3L, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
@@ -116,5 +123,25 @@ class UserControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[0].track.title").value("Recent Track"))
             .andExpect(jsonPath("$[0].playedAt").exists());
+    }
+
+    @Test
+    void deleteAccount_withoutSession_isRejected() throws Exception {
+        mockMvc.perform(delete("/api/users/me"))
+            .andExpect(status().is4xxClientError());
+
+        verify(userRepository, never()).delete(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void deleteAccount_withAuthenticatedSession_deletesTheUserAndReturnsNoContent() throws Exception {
+        User user = new User("spotify-user-3");
+        user.setId(3L);
+        when(currentUserService.require()).thenReturn(user);
+
+        mockMvc.perform(delete("/api/users/me").with(authentication(AUTH)))
+            .andExpect(status().isNoContent());
+
+        verify(userRepository).delete(user);
     }
 }

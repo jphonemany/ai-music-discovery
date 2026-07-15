@@ -4,12 +4,14 @@ pydantic==2.10.4
 pydantic-settings==2.7.1
 python-dotenv==1.0.1
 
-# Recommendation/ML stack (exercised starting Stage 6; installed now to verify
-# Python 3.11 compatibility up front rather than discovering a break later).
-scikit-learn==1.6.0
+# Recommendation/ML stack. scikit-learn and chromadb were installed in Stage 2
+# anticipating a vector-DB-backed similarity search, but the actual design
+# (Stage 5+) never needed either - candidate pools per request are small
+# enough that plain numpy cosine similarity (embeddings.py) is sufficient, no
+# ANN index required. Removed in Stage 14 rather than left as dead weight;
+# see docs/architecture.md for the as-built (not as-originally-planned) stack.
 numpy==2.2.1
 sentence-transformers==3.3.1
-chromadb==0.5.23
 
 # HTTP clients for Last.fm / MusicBrainz (Stage 4+)
 httpx==0.28.1

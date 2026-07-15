@@ -469,3 +469,40 @@ body {
   opacity: 0.5;
   cursor: default;
 }
+
+.danger-zone {
+  border-color: rgba(255, 92, 92, 0.35);
+}
+
+.danger-button {
+  padding: 0.6rem 1.2rem;
+  background: transparent;
+  color: #ff8080;
+  border: 1px solid rgba(255, 92, 92, 0.5);
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.danger-button:hover:not(:disabled) {
+  background: rgba(255, 92, 92, 0.12);
+}
+
+.danger-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.delete-confirm {
+  margin-top: 0.75rem;
+  padding: 0.9rem 1rem;
+  background: rgba(255, 92, 92, 0.08);
+  border: 1px solid rgba(255, 92, 92, 0.3);
+  border-radius: 8px;
+}
+
+.delete-confirm-actions {
+  margin-top: 0.75rem;
+  display: flex;
+  gap: 0.75rem;
+}

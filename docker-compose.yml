@@ -15,25 +15,15 @@ services:
       timeout: 5s
       retries: 10
 
-  chromadb:
-    image: chromadb/chroma:0.5.23
-    ports:
-      - "8001:8000"
-    volumes:
-      - chroma-data:/chroma/chroma
-
   recommendation-service:
     build: ./recommendation-service
     environment:
       PORT: 8000
-      CHROMA_PERSIST_DIR: /data/chroma-data
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       LASTFM_API_KEY: ${LASTFM_API_KEY:-}
       MUSICBRAINZ_USER_AGENT: ${MUSICBRAINZ_USER_AGENT:-ai-music-discovery/0.1}
     ports:
       - "8000:8000"
-    depends_on:
-      - chromadb
 
   backend:
     build: ./backend
@@ -82,5 +72,4 @@ services:
 
 volumes:
   postgres-data:
-  chroma-data:
   ollama-data:

@@ -2,7 +2,7 @@
 
 A full-stack app that analyzes a Spotify user's listening history, explains *why* it recommends what it recommends, and builds playlists from natural-language prompts. Portfolio project — see `docs/spotify-api-assessment.md` §4 for the Spotify Developer Policy considerations that shape how this is deployed.
 
-**Status: Stage 13 (Hardening: tests, caching, query optimization, metrics) complete.** All Stage 1-12 features (login, data ingestion, Taste DNA, recommendations with explanations, NL playlist generation, playlist health analysis, recommendation feedback, taste history/comparisons) still work end to end against a real Spotify account. Stage 13 added no new user-facing features - instead: 49 new backend tests + 8 new Python tests (repository layer, previously-untested security/error-handling classes, FastAPI route wiring), application-level caching for Last.fm data/embeddings/taste profile with a measured before/after in `docs/project-metrics.md`, two real query-optimization fixes, and a rate limiter on the login endpoint. See `docs/roadmap.md` for what's next (deployment docs, diagrams, demo script).
+**Status: All 14 planned stages complete.** Login, data ingestion, Taste DNA, a Last.fm-powered recommendation feed with hallucination-checked explanations, recommendation feedback that personalizes each user's own weights, natural-language playlist generation, saving playlists to Spotify, a playlist health analyzer, taste history/comparisons, and a full account-deletion workflow all work end to end against a real Spotify account - 209 backend tests + 88 Python tests pass. See [`docs/roadmap.md`](docs/roadmap.md) for the full 14-stage build log (including every real bug found along the way), [`docs/project-metrics.md`](docs/project-metrics.md) for real measured performance/caching numbers, and [`docs/demo-script.md`](docs/demo-script.md) for a guided walkthrough.
 
 ## Planning & design documents
 
@@ -16,13 +16,16 @@ A full-stack app that analyzes a Spotify user's listening history, explains *why
 | [`docs/recommendation-design.md`](docs/recommendation-design.md) | The actual math: hybrid recommendation formula, taste score formulas, playlist health score formula, clustering approach, hallucination-safe explanation generation. |
 | [`docs/security-oauth.md`](docs/security-oauth.md) | How the Spotify OAuth (Authorization Code + PKCE) flow actually works: state/PKCE validation, duplicate-callback protection, token encryption, session handling, and every deliberate trade-off. |
 | [`docs/roadmap.md`](docs/roadmap.md) | 14-stage build plan, what changed from the original spec, and per-stage notes on real bugs/gotchas hit along the way. |
+| [`docs/project-metrics.md`](docs/project-metrics.md) | Real, Actuator-measured latency and caching numbers - not benchmark estimates. |
+| [`docs/demo-script.md`](docs/demo-script.md) | A guided walkthrough for presenting the project live. |
+| [`docs/resume-bullets.md`](docs/resume-bullets.md) | Draft resume/portfolio bullets summarizing the project. |
 
 ## Technology stack
 
 - **Frontend:** React, TypeScript, Vite, React Router, Axios
 - **Backend:** Java, Spring Boot, Spring Security, Spring Data JPA, Maven
 - **Database:** PostgreSQL
-- **Recommendation/AI service:** Python, FastAPI, scikit-learn, Sentence-Transformers, ChromaDB, Ollama (optional, local)
+- **Recommendation/AI service:** Python, FastAPI, Sentence-Transformers, Ollama (optional, local)
 - **External APIs:** Spotify Web API (OAuth 2.0 Authorization Code + PKCE), Last.fm API, MusicBrainz API
 
 ## Key limitation, up front
@@ -35,20 +38,23 @@ Spotify deprecated `recommendations`, `audio-features`, `related-artists`, and t
 ai-music-discovery/
 ├── frontend/                # React + TS + Vite + React Router + Axios
 ├── backend/                 # Spring Boot (Maven): web, security, data-jpa, postgresql, actuator, validation, flyway
-├── recommendation-service/  # Python 3.11 + FastAPI + scikit-learn + sentence-transformers + chromadb
-├── docker-compose.yml       # postgres, chromadb, backend, recommendation-service, frontend, optional ollama profile
+├── recommendation-service/  # Python 3.11 + FastAPI + sentence-transformers
+├── docker-compose.yml       # postgres, backend, recommendation-service, frontend, optional ollama profile
 ├── .env.example             # Root-level documented env vars
 ├── README.md                # This file
 └── docs/
     ├── spotify-api-assessment.md
     ├── architecture.md
+    ├── architecture-diagram.svg  # Added in Stage 14
     ├── requirements.md
     ├── data-model.md
     ├── api-contract.md
     ├── recommendation-design.md
     ├── security-oauth.md
     ├── roadmap.md
-    └── project-metrics.md   # Added in Stage 13
+    ├── project-metrics.md   # Added in Stage 13
+    ├── demo-script.md       # Added in Stage 14
+    └── resume-bullets.md    # Added in Stage 14
 ```
 
 ## Local setup
@@ -65,7 +71,6 @@ docker compose up --build
 - Frontend: **http://127.0.0.1:5173** (not `localhost:5173` — see Spotify setup below, this isn't optional)
 - Backend: http://127.0.0.1:8080 (health: http://127.0.0.1:8080/actuator/health)
 - Recommendation service: http://localhost:8000 (health: http://localhost:8000/health)
-- ChromaDB: http://localhost:8001
 - Postgres: localhost:5432
 - Ollama (optional): `docker compose --profile ollama up --build` to include it
 
@@ -102,14 +107,20 @@ uvicorn app.main:app --reload
 
 ### Verifying it's wired up
 
-Open **http://127.0.0.1:5173** (not `localhost:5173`) — the Dashboard page calls the backend's `/actuator/health` on load and shows a green/red status dot (Stage 2), and an Account section showing "Not signed in" with a **Log in with Spotify** button (Stage 3). Click it — you should land on Spotify's real login page. After logging in with your own Spotify account, you're redirected back to the Dashboard signed in, with a **Log out** button, a **View your library** link, and a **View your Taste DNA** link. `/library` (Stage 4) shows your real top artists/tracks (per time range), recently played, and playlists (click one to see its tracks). `/taste` (Stage 5) shows your computed diversity/exploration/familiarity/discovery scores and a listening-style label — with an honest "no data available" explanation instead of a fabricated number wherever Spotify doesn't actually return the underlying data (see the Key limitation note above).
+Open **http://127.0.0.1:5173** (not `localhost:5173`) — the Dashboard shows a green/red backend-health dot and an Account section with a **Log in with Spotify** button. Click it, log in with your own account, and you land back on the Dashboard signed in. From there:
+
+- `/library` — real top artists/tracks (per time range), recently played, and playlists; click a playlist to see its tracks and run a health analysis (duplicate detection, genre consistency, discovery balance).
+- `/taste` — computed diversity/exploration/familiarity/discovery scores with an honest "no data available" note instead of a fabricated number wherever Spotify doesn't return the underlying data (see the Key limitation note above), plus a taste-history table and a snapshot comparison tool.
+- `/recommendations` — a Last.fm-powered recommendation feed with plain-language explanations; feedback buttons (like/dislike/too similar/etc.) personalize your own recommendation weights over time.
+- `/generate` — build a playlist from a natural-language prompt, regenerate individual tracks, and save the result to your real Spotify account.
+- Dashboard's **Delete account** section — permanently deletes this app's local copy of your data (not your real Spotify account/library) and links to Spotify's own app-access settings to revoke the OAuth grant separately.
 
 **Note on sessions:** sessions are in-memory (a deliberate Stage 3 trade-off for a single-instance dev deployment, see `docs/security-oauth.md`), so restarting the backend logs you out — you'll need to log in again after any restart.
 
-## Privacy (expanded in later stages)
+## Privacy
 
-This app requests only the Spotify scopes it uses (listed in `docs/spotify-api-assessment.md` §5), stores tokens encrypted at rest, and is intended for personal/portfolio use in Spotify Development Mode — not public distribution. A full data-collection/retention/deletion policy and delete-account workflow ship in Stage 3/14.
+This app requests only the Spotify scopes it uses (listed in `docs/spotify-api-assessment.md` §5), stores tokens encrypted at rest (AES-256-GCM), and is intended for personal/portfolio use in Spotify Development Mode — not public distribution. `DELETE /api/users/me` (surfaced on the Dashboard as **Delete account**) permanently deletes the account and every row that references it — listening history, playlists, taste snapshots, recommendations, feedback, and the encrypted Spotify token — via cascading foreign keys, then ends the session. It cannot revoke Spotify's own OAuth consent grant (Spotify's Web API has no endpoint for an app to do that on a user's behalf — see `docs/security-oauth.md`); the same UI links directly to Spotify's own [app-access settings](https://www.spotify.com/account/apps/) for that separate step.
 
 ## License
 
-TBD — will be finalized in Stage 14 alongside the rest of the public-facing README polish.
+MIT — see [`LICENSE`](LICENSE).

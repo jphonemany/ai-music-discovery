@@ -1,6 +1,10 @@
 # Architecture Overview
 
+**As-built, not as-originally-planned.** This doc is kept in sync with the actual code (last corrected in Stage 14) - see `docs/roadmap.md` for the handful of places the real implementation diverged from the Stage 1 plan (most notably: no ChromaDB, no JWT - both mentioned in earlier drafts of this doc but never actually built that way).
+
 ## 1. System diagram
+
+A rendered version of this diagram is at [`architecture-diagram.svg`](architecture-diagram.svg).
 
 ```
                         ┌─────────────────────┐
@@ -12,33 +16,31 @@
                                    │
 ┌───────────────┐   REST/JSON   ┌──┴──────────────────┐   REST/JSON   ┌────────────────────────┐
 │  React + TS    │◄─────────────►│   Spring Boot         │◄─────────────►│  FastAPI recommendation  │
-│  Frontend      │   (session,   │   Backend             │  (internal,   │  service                 │
-│  (Vite)        │   JWT cookie) │                        │  service-to-  │                          │
-└───────────────┘                │  - OAuth + PKCE        │  service)     │  - Feature engineering   │
-                                  │  - Token storage/      │               │  - Similarity/clustering │
-                                  │    encryption           │               │  - Hybrid ranking        │
-                                  │  - Spotify client       │               │  - Embeddings (ChromaDB) │
-                                  │  - Domain persistence   │               │  - Prompt parsing        │
-                                  │  - REST API for FE      │               │  - Explanation payloads  │
-                                  │  - Playlist create/save │               └────────────┬─────────────┘
-                                  └───────────┬────────────┘                            │
-                                              │ JDBC                                     │
-                                  ┌───────────▼────────────┐               ┌────────────▼─────────────┐
-                                  │      PostgreSQL          │               │  ChromaDB (embeddings)    │
-                                  │  (users, tokens*, tracks,│               │  local vector store        │
-                                  │   artists, playlists,    │               └────────────────────────────┘
-                                  │   recommendations,       │
+│  Frontend      │  (HttpOnly    │   Backend             │  (internal,   │  service                 │
+│  (Vite)        │  session      │                        │  service-to-  │                          │
+└───────────────┘  cookie)       │  - OAuth + PKCE        │  service)     │  - Last.fm similarity    │
+                                  │  - Token storage/      │               │  - Hybrid ranking        │
+                                  │    encryption           │               │  - Sentence-transformer  │
+                                  │  - Spotify client       │               │    embeddings (in-       │
+                                  │  - Domain persistence   │               │    process cosine sim,   │
+                                  │  - REST API for FE      │               │    no vector DB)         │
+                                  │  - Playlist create/save │               │  - Prompt parsing        │
+                                  │  - In-process caching   │               │  - Explanation payloads  │
+                                  │    (Caffeine)           │               │  - In-process caching    │
+                                  └───────────┬────────────┘               │    (lru_cache, TTL dict) │
+                                              │ JDBC                       └────────────┬─────────────┘
+                                  ┌───────────▼────────────┐                            │
+                                  │      PostgreSQL          │               ┌────────────▼─────────────┐
+                                  │  (users, tokens*, tracks,│               │  Last.fm API / MusicBrainz │
+                                  │   artists, playlists,    │               │  (external, HTTP)          │
+                                  │   recommendations,       │               └────────────────────────────┘
                                   │   feedback, snapshots)   │               ┌────────────────────────────┐
-                                  └───────────────────────────┘               │  Last.fm API / MusicBrainz  │
-                                                                               │  (external, HTTP, cached)   │
-                                                                               └────────────────────────────┘
-                                                                               ┌────────────────────────────┐
-                                                                               │  Ollama (local, optional)   │
+                                  └───────────────────────────┘               │  Ollama (local, optional)   │
                                                                                │  NL explanations + prompt   │
                                                                                │  parsing assist              │
                                                                                └────────────────────────────┘
 ```
-`*` tokens are encrypted at rest (Stage 3).
+`*` tokens are encrypted at rest (Stage 3). No ChromaDB: candidate pools per request are small enough that plain numpy cosine similarity is sufficient - an ANN vector index was planned in Stage 1 but never needed, and the unused dependency/Docker service were removed in Stage 14 rather than left as dead weight.
 
 ## 2. Why this split
 
@@ -78,9 +80,25 @@
 2. Backend fetches playlist tracks (paginated) if not already cached against the playlist's current `snapshot_id`; if the Spotify snapshot_id is unchanged since last analysis, serves the cached analysis (this is the caching strategy referenced in the metrics/caching requirements).
 3. Backend computes/collects the health score components (own logic or delegated to FastAPI for the similarity-heavy parts — duplicate/near-duplicate detection via embeddings), returns the health report.
 
-## 4. Deployment topology (local/dev, Stage 2)
+## 4. Deployment
 
-`docker-compose.yml` runs: `postgres`, `chromadb`, `backend` (Spring Boot), `recommendation-service` (FastAPI), `frontend` (Vite dev server or built static via nginx later), and optionally `ollama`. Each service reads config from its own `.env`, root `.env.example` documents the full set.
+### 4.1 Local/dev (what this project actually runs on)
+
+`docker-compose.yml` runs: `postgres`, `backend` (Spring Boot), `recommendation-service` (FastAPI), `frontend` (Vite dev server), and optionally `ollama` (`--profile ollama`). Each service reads config from its own `.env`; root `.env.example` documents the full set. Two supported paths: full `docker compose up --build`, or running each service natively (see README's Option B) - this project's own development happened almost entirely via the native path, since it makes live debugging against real Spotify data faster to iterate on.
+
+### 4.2 Why this project is not deployed to a public URL
+
+Spotify's Web API enforces a hard cap of 25 authorized users for apps in **Development Mode** (see `docs/spotify-api-assessment.md` §4) - anyone who isn't manually added to the app's user list in the Spotify Developer Dashboard cannot log in at all, regardless of where the app is hosted. Requesting **Extended Quota Mode** (the tier that removes this cap) requires Spotify's manual review and, per their current policy, is oriented around commercial/production use cases with defined data-handling commitments this project doesn't make (see the compliance note in `spotify-api-assessment.md`). For a personal portfolio project, staying in Development Mode and adding reviewers/interviewers by email is the correct choice, not a limitation to work around - deploying this publicly wouldn't actually let strangers use it anyway.
+
+### 4.3 What a real deployment would look like, if it were needed
+
+Documented here as the honest answer to "how would you deploy this," not as something built out:
+
+- **Frontend**: static build (`npm run build`) served from any static host/CDN (Vercel, Netlify, S3+CloudFront) - it's a plain Vite/React SPA with no server-side rendering requirement.
+- **Backend**: the Spring Boot jar behind any container host (Fly.io, Railway, a small VM) with a managed Postgres instance. Two things would need to change from the local setup: `SESSION_COOKIE_SECURE=true` (already a documented flag, just defaulted off for local HTTP), and `OAuthStateStore`/`HttpSession` would need a shared backing store (Redis) the moment there's more than one backend instance - both are explicitly documented as single-instance-only trade-offs in `docs/security-oauth.md`, not oversights.
+- **Recommendation-service**: same container-host treatment; note the sentence-transformers model download/warm-up cost (Stage 13's `project-metrics.md`) means the deploy process should wait for a successful `/health` check before routing traffic, not just wait for the process to start.
+- **Ollama**: realistically dropped in a real deployment rather than self-hosted - it's already designed to degrade gracefully to the template-based explanation fallback (`ExplanationValidator`) when unavailable, so this isn't a functionality loss, just a cost/ops trade-off already built into the design.
+- **Secrets**: `TOKEN_ENCRYPTION_KEY`, `SPOTIFY_CLIENT_SECRET`, and the Last.fm API key would move from `.env` files to the host's actual secret manager - nothing in the code assumes `.env` specifically, `springboot3-dotenv`/`pydantic-settings` both just read from `os.environ` first if present.
 
 ## 5. Non-goals for this project
 
