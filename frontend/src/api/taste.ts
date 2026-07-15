@@ -42,3 +42,26 @@ export async function getTasteHistory(): Promise<TasteSnapshotSummary[]> {
   const { data } = await apiClient.get<TasteSnapshotSummary[]>("/api/taste/history");
   return data;
 }
+
+export async function forceSnapshot(): Promise<TasteProfile> {
+  const { data } = await apiClient.post<TasteProfile>("/api/taste/snapshots");
+  return data;
+}
+
+export interface TasteComparison {
+  fromDate: string;
+  toDate: string;
+  genreDiversityScoreDelta: number | null;
+  artistDiversityScoreDelta: number | null;
+  discoveryScoreDelta: number | null;
+  familiarityScoreDelta: number | null;
+  newGenres: string[];
+  droppedGenres: string[];
+  newArtistNames: string[];
+  droppedArtistNames: string[];
+}
+
+export async function compareSnapshots(from: string, to: string): Promise<TasteComparison> {
+  const { data } = await apiClient.get<TasteComparison>("/api/comparisons/snapshots", { params: { from, to } });
+  return data;
+}

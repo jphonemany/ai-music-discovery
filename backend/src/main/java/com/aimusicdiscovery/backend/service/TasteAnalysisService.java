@@ -13,16 +13,20 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.aimusicdiscovery.backend.dto.TasteComparisonDto;
 import com.aimusicdiscovery.backend.entity.Artist;
 import com.aimusicdiscovery.backend.entity.Genre;
 import com.aimusicdiscovery.backend.entity.ListeningEvent;
 import com.aimusicdiscovery.backend.entity.TasteSnapshot;
 import com.aimusicdiscovery.backend.entity.Track;
 import com.aimusicdiscovery.backend.entity.User;
+import com.aimusicdiscovery.backend.repository.ArtistRepository;
 import com.aimusicdiscovery.backend.repository.TasteSnapshotRepository;
+import com.aimusicdiscovery.backend.web.error.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
@@ -41,15 +45,18 @@ public class TasteAnalysisService {
 
     private final SpotifyIngestionService ingestionService;
     private final TasteSnapshotRepository tasteSnapshotRepository;
+    private final ArtistRepository artistRepository;
     private final ObjectMapper objectMapper;
 
     public TasteAnalysisService(
         SpotifyIngestionService ingestionService,
         TasteSnapshotRepository tasteSnapshotRepository,
+        ArtistRepository artistRepository,
         ObjectMapper objectMapper
     ) {
         this.ingestionService = ingestionService;
         this.tasteSnapshotRepository = tasteSnapshotRepository;
+        this.artistRepository = artistRepository;
         this.objectMapper = objectMapper;
     }
 
@@ -74,6 +81,66 @@ public class TasteAnalysisService {
 
     public List<TasteSnapshot> getHistory(User user) {
         return tasteSnapshotRepository.findByUserOrderBySnapshotDateDesc(user);
+    }
+
+    /**
+     * GET /api/comparisons/snapshots?from={date}&to={date} (FR-12). Diffs two
+     * of the user's own already-persisted snapshots - no new computation, no
+     * new schema, just reading two existing rows. Doesn't require from < to;
+     * a "comparison" the wrong way round just reports negative deltas rather
+     * than being rejected, since it's the same user's own data either way.
+     */
+    public TasteComparisonDto compareSnapshots(User user, LocalDate from, LocalDate to) {
+        TasteSnapshot fromSnapshot = tasteSnapshotRepository.findByUserAndSnapshotDate(user, from)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND",
+                "No taste snapshot found for " + from + "."));
+        TasteSnapshot toSnapshot = tasteSnapshotRepository.findByUserAndSnapshotDate(user, to)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND",
+                "No taste snapshot found for " + to + "."));
+
+        PreferenceData fromPrefs = parsePreferenceData(fromSnapshot);
+        PreferenceData toPrefs = parsePreferenceData(toSnapshot);
+
+        List<String> newGenres = fromPrefs.topGenres() == null || toPrefs.topGenres() == null
+            ? List.of()
+            : toPrefs.topGenres().stream().filter(g -> !fromPrefs.topGenres().contains(g)).toList();
+        List<String> droppedGenres = fromPrefs.topGenres() == null || toPrefs.topGenres() == null
+            ? List.of()
+            : fromPrefs.topGenres().stream().filter(g -> !toPrefs.topGenres().contains(g)).toList();
+
+        Set<String> fromArtistIds = fromPrefs.topArtistSpotifyIds() == null
+            ? Set.of() : new HashSet<>(fromPrefs.topArtistSpotifyIds());
+        Set<String> toArtistIds = toPrefs.topArtistSpotifyIds() == null
+            ? Set.of() : new HashSet<>(toPrefs.topArtistSpotifyIds());
+        Set<String> newArtistIds = toArtistIds.stream().filter(id -> !fromArtistIds.contains(id))
+            .collect(java.util.stream.Collectors.toSet());
+        Set<String> droppedArtistIds = fromArtistIds.stream().filter(id -> !toArtistIds.contains(id))
+            .collect(java.util.stream.Collectors.toSet());
+
+        return new TasteComparisonDto(
+            from, to,
+            scoreDelta(fromSnapshot.getGenreDiversityScore(), toSnapshot.getGenreDiversityScore()),
+            scoreDelta(fromSnapshot.getArtistDiversityScore(), toSnapshot.getArtistDiversityScore()),
+            scoreDelta(fromSnapshot.getDiscoveryScore(), toSnapshot.getDiscoveryScore()),
+            scoreDelta(fromSnapshot.getFamiliarityScore(), toSnapshot.getFamiliarityScore()),
+            newGenres, droppedGenres,
+            artistNamesFor(newArtistIds), artistNamesFor(droppedArtistIds));
+    }
+
+    private Integer scoreDelta(Integer from, Integer to) {
+        return from == null || to == null ? null : to - from;
+    }
+
+    // Snapshots only store Spotify artist IDs (see PreferenceData) - resolved
+    // to names here rather than returning opaque IDs to the frontend, same
+    // "no raw IDs in a response a human reads" convention as TrackDto/etc.
+    private List<String> artistNamesFor(Set<String> spotifyArtistIds) {
+        if (spotifyArtistIds.isEmpty()) {
+            return List.of();
+        }
+        return artistRepository.findBySpotifyArtistIdIn(new ArrayList<>(spotifyArtistIds)).stream()
+            .map(Artist::getName)
+            .toList();
     }
 
     private Computation compute(User user) {
@@ -289,11 +356,15 @@ public class TasteAnalysisService {
     }
 
     private Set<String> parsePriorArtistIds(TasteSnapshot snapshot) {
+        PreferenceData data = parsePreferenceData(snapshot);
+        return data.topArtistSpotifyIds() == null ? Set.of() : new HashSet<>(data.topArtistSpotifyIds());
+    }
+
+    private PreferenceData parsePreferenceData(TasteSnapshot snapshot) {
         try {
-            PreferenceData data = objectMapper.readValue(snapshot.getPreferenceDataJson(), PreferenceData.class);
-            return data.topArtistSpotifyIds() == null ? Set.of() : new HashSet<>(data.topArtistSpotifyIds());
+            return objectMapper.readValue(snapshot.getPreferenceDataJson(), PreferenceData.class);
         } catch (Exception e) {
-            return Set.of();
+            return new PreferenceData(List.of(), List.of());
         }
     }
 

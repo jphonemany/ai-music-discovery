@@ -1,6 +1,6 @@
 # Development Roadmap
 
-Status: **Stage 11 complete.** Recommendations can now be given explicit feedback (like/dislike/already know it/too similar/too unfamiliar/more like this/less of this genre), which persists as `recommendation_feedback` and nudges the user's own `recommendation_weights` row per the documented rule in `recommendation-design.md` §10. Live end to end against a real Spotify account. 150 backend tests + 80 Python tests pass.
+Status: **Stage 12 complete.** A user can compare their taste profile between any two of their own captured snapshots - score deltas plus new/dropped top genres and artists - via `GET /api/comparisons/snapshots?from={date}&to={date}` and a new history/comparison section on the Taste DNA page. Live end to end against a real Spotify account. 158 backend tests + 80 Python tests pass.
 
 | Stage | Covers | Status |
 |---|---|---|
@@ -15,7 +15,7 @@ Status: **Stage 11 complete.** Recommendations can now be given explicit feedbac
 | 9 | Save generated playlists to Spotify | ✅ Done |
 | 10 | Playlist analyzer (§8) | ✅ Done |
 | 11 | Feedback & personalization loop | ✅ Done |
-| 12 | Taste history & comparisons | Not started |
+| 12 | Taste history & comparisons | ✅ Done |
 | 13 | Full test suite, caching, query optimization, metrics (`docs/project-metrics.md`) | Not started |
 | 14 | Deployment docs, diagrams, screenshots, demo script, resume bullets | Not started |
 
@@ -145,6 +145,16 @@ Status: **Stage 11 complete.** Recommendations can now be given explicit feedbac
 - Verified live end to end against a real account: gave "more_like_this" feedback on a real recommendation, and the resulting `recommendation_weights` row (`user_id` populated, cloned from the then-current global default and adjusted) matched the hand-computed expected values from the unit tests exactly - `similarityWeight=0.3521739130434782`, `tasteWeight=0.3032608695652174`, `discoveryWeight=0.1467391304347826`, `popularityWeight=0.09782608695652174` - while the global default row (`user_id IS NULL`) was confirmed untouched.
 - Test count: 135 → 150 backend (`RecommendationServiceTest` gains 13 feedback/weight-adjustment cases covering all seven feedback types, ownership checks, invalid input, per-user row creation vs. reuse, and clamping at the weight boundary; `RecommendationControllerTest` gains 2 endpoint cases); Python: unchanged at 80 (this stage was backend/frontend-only - the feedback loop only changes *which* weights row `RecommendationService` loads, not anything on the Python ranking side).
 
-## Next stage preview (Stage 12)
+## Stage 12 notes
 
-Taste history & comparisons: persist `taste_snapshots` over time (the table has existed since Stage 5 but nothing yet builds a history from it) and let a user compare their current taste profile against an earlier point in time - the first stage that's read-heavy on data this project has been accumulating since Stage 4 rather than computing everything fresh per request.
+- **Correction to this stage's own preview text above (the one that used to sit here):** it claimed snapshot persistence and history "hasn't been built yet." That was stale - `TasteAnalysisService.getProfile()` has captured a snapshot at most once per day since Stage 5, and `GET /api/taste/history` already returned them. What this stage actually needed to build was narrower: the *comparison* itself. Worth calling out explicitly since planning docs drifting out of sync with the code they describe is exactly the kind of thing worth catching before it misleads a future reader (or a future stage).
+- Scope decision, made before writing any code: `api-contract.md` already speced four comparison endpoints back in Stage 1 (taste snapshots, taste short-term-vs-long-term, playlists, artists) - building all four in one stage would be a lot to cram in. This stage builds exactly what the roadmap's own preview text committed to: `GET /api/comparisons/snapshots?from={date}&to={date}`, comparing two of a user's own saved taste snapshots. The other three comparison types are real, documented, and deliberately deferred, not forgotten.
+- No new migration - the comparison reads two already-persisted `taste_snapshots` rows and diffs them; nothing new needed to be stored. Score deltas are plain subtraction (`null` if either side is `null`, following the existing "no fake precision" convention for these scores from §7). Genre changes are a direct set-diff of each snapshot's already-stored `topGenres` (genre name strings, no lookup needed). Artist changes needed one small addition: `preferenceDataJson.topArtistSpotifyIds` only ever stored Spotify artist *IDs*, not names, so `TasteAnalysisService` now resolves the added/dropped ids to real names via `ArtistRepository.findBySpotifyArtistIdIn(...)` before returning them - matching the project's standing rule of never handing a raw opaque ID back to something a person reads (same reasoning as `TrackDto`/`RecommendationDto` always resolving to human-readable fields).
+- The comparison doesn't require `from < to` chronologically - a "backwards" comparison just reports negative deltas rather than being rejected, since it's the same user's own data regardless of which date is picked first in the two dropdowns.
+- Also surfaced (and finally wired up) `POST /api/taste/snapshots` (force-capture today's snapshot) on the frontend for the first time - it existed since Stage 5 but no button had ever called it. Doing so is what makes the whole comparison feature practically usable without waiting for the once-a-day automatic capture.
+- Verified live against a real account: captured a real snapshot, confirmed persistence and the new history table render correctly. Comparing across two *different* real calendar days isn't something a single session can produce on demand (snapshots are capped at one per real day) - to verify the comparison computation itself against real (not fabricated) data, one temporary backdated row was inserted directly into the dev database, cloning the real snapshot's actual artist IDs minus two, then deleted immediately after confirming the result. The rendered comparison (`Artist Diversity +4`, `Familiarity -20`, `New top artists: AmaLee, ENHYPEN`) matched the hand-computed expected values exactly, using real artist names resolved from the real `artists` table - not synthetic data, just a synthetic second date.
+- Test count: 150 → 158 backend (`TasteAnalysisServiceTest` gains 6 comparison cases covering score deltas, null-on-either-side, genre diffing, and artist-name resolution; new `ComparisonControllerTest` with 2 cases); Python: unchanged at 80 (this stage never touches the Python service - taste scoring has always been pure backend/Spotify-data work, see §7).
+
+## Next stage preview (Stage 13)
+
+Full test suite, caching, query optimization, and metrics (`docs/project-metrics.md`) - the first stage that isn't primarily new user-facing functionality, but hardening what's already built across 12 stages.

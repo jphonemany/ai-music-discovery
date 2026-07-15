@@ -269,6 +269,77 @@ body {
   text-align: right;
 }
 
+.history-table {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.history-table th,
+.history-table td {
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  border-bottom: 1px solid #26262e;
+}
+
+.history-table th {
+  color: #9a9aa8;
+  font-weight: 500;
+}
+
+.comparison-controls {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem;
+}
+
+.comparison-controls label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+  color: #9a9aa8;
+  gap: 0.25rem;
+}
+
+.comparison-controls select {
+  background: #0f0f13;
+  color: #f2f2f5;
+  border: 1px solid #3a3a45;
+  border-radius: 6px;
+  padding: 0.4rem 0.5rem;
+}
+
+.comparison-result {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #26262e;
+}
+
+.delta-row {
+  display: flex;
+  justify-content: space-between;
+  max-width: 260px;
+  padding: 0.2rem 0;
+  font-size: 0.9rem;
+}
+
+.delta-up {
+  color: #1db954;
+  font-weight: 600;
+}
+
+.delta-down {
+  color: #e05252;
+  font-weight: 600;
+}
+
+.delta-flat {
+  color: #9a9aa8;
+}
+
 .recommendation-row {
   align-items: flex-start;
 }

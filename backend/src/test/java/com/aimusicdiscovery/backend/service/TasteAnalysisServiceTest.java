@@ -1,6 +1,7 @@
 package com.aimusicdiscovery.backend.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -16,19 +17,23 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.aimusicdiscovery.backend.dto.TasteComparisonDto;
 import com.aimusicdiscovery.backend.entity.Artist;
 import com.aimusicdiscovery.backend.entity.Genre;
 import com.aimusicdiscovery.backend.entity.ListeningEvent;
 import com.aimusicdiscovery.backend.entity.TasteSnapshot;
 import com.aimusicdiscovery.backend.entity.Track;
 import com.aimusicdiscovery.backend.entity.User;
+import com.aimusicdiscovery.backend.repository.ArtistRepository;
 import com.aimusicdiscovery.backend.repository.TasteSnapshotRepository;
+import com.aimusicdiscovery.backend.web.error.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class TasteAnalysisServiceTest {
 
     private SpotifyIngestionService ingestionService;
     private TasteSnapshotRepository tasteSnapshotRepository;
+    private ArtistRepository artistRepository;
     private TasteAnalysisService service;
     private User user;
 
@@ -36,7 +41,8 @@ class TasteAnalysisServiceTest {
     void setUp() {
         ingestionService = mock(SpotifyIngestionService.class);
         tasteSnapshotRepository = mock(TasteSnapshotRepository.class);
-        service = new TasteAnalysisService(ingestionService, tasteSnapshotRepository, new ObjectMapper());
+        artistRepository = mock(ArtistRepository.class);
+        service = new TasteAnalysisService(ingestionService, tasteSnapshotRepository, artistRepository, new ObjectMapper());
 
         user = new User("spotify-user-1");
         user.setId(1L);
@@ -227,6 +233,115 @@ class TasteAnalysisServiceTest {
         service.forceSnapshot(user);
 
         verify(tasteSnapshotRepository, times(1)).save(any(TasteSnapshot.class));
+    }
+
+    @Test
+    void compareSnapshots_missingFromSnapshot_throwsNotFound() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate to = LocalDate.of(2026, 2, 1);
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, to))
+            .thenReturn(Optional.of(snapshotWithPreferences(to, List.of(), List.of())));
+
+        assertThatThrownBy(() -> service.compareSnapshots(user, from, to))
+            .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void compareSnapshots_missingToSnapshot_throwsNotFound() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate to = LocalDate.of(2026, 2, 1);
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, from))
+            .thenReturn(Optional.of(snapshotWithPreferences(from, List.of(), List.of())));
+
+        assertThatThrownBy(() -> service.compareSnapshots(user, from, to))
+            .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void compareSnapshots_computesScoreDeltas() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate to = LocalDate.of(2026, 2, 1);
+        TasteSnapshot fromSnapshot = snapshotWithPreferences(from, List.of(), List.of());
+        fromSnapshot.setGenreDiversityScore(40);
+        fromSnapshot.setArtistDiversityScore(30);
+        fromSnapshot.setDiscoveryScore(20);
+        fromSnapshot.setFamiliarityScore(60);
+        TasteSnapshot toSnapshot = snapshotWithPreferences(to, List.of(), List.of());
+        toSnapshot.setGenreDiversityScore(55);
+        toSnapshot.setArtistDiversityScore(25);
+        toSnapshot.setDiscoveryScore(20);
+        toSnapshot.setFamiliarityScore(70);
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, from)).thenReturn(Optional.of(fromSnapshot));
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, to)).thenReturn(Optional.of(toSnapshot));
+
+        TasteComparisonDto result = service.compareSnapshots(user, from, to);
+
+        assertThat(result.fromDate()).isEqualTo(from);
+        assertThat(result.toDate()).isEqualTo(to);
+        assertThat(result.genreDiversityScoreDelta()).isEqualTo(15);
+        assertThat(result.artistDiversityScoreDelta()).isEqualTo(-5);
+        assertThat(result.discoveryScoreDelta()).isEqualTo(0);
+        assertThat(result.familiarityScoreDelta()).isEqualTo(10);
+    }
+
+    @Test
+    void compareSnapshots_nullScoreOnEitherSide_resultsInNullDelta() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate to = LocalDate.of(2026, 2, 1);
+        TasteSnapshot fromSnapshot = snapshotWithPreferences(from, List.of(), List.of());
+        // discoveryScore left null, e.g. no prior snapshot existed when this one was captured.
+        TasteSnapshot toSnapshot = snapshotWithPreferences(to, List.of(), List.of());
+        toSnapshot.setDiscoveryScore(20);
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, from)).thenReturn(Optional.of(fromSnapshot));
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, to)).thenReturn(Optional.of(toSnapshot));
+
+        TasteComparisonDto result = service.compareSnapshots(user, from, to);
+
+        assertThat(result.discoveryScoreDelta()).isNull();
+    }
+
+    @Test
+    void compareSnapshots_identifiesNewAndDroppedGenres() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate to = LocalDate.of(2026, 2, 1);
+        TasteSnapshot fromSnapshot = snapshotWithPreferences(from, List.of(), List.of("pop", "rock"));
+        TasteSnapshot toSnapshot = snapshotWithPreferences(to, List.of(), List.of("rock", "jazz"));
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, from)).thenReturn(Optional.of(fromSnapshot));
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, to)).thenReturn(Optional.of(toSnapshot));
+
+        TasteComparisonDto result = service.compareSnapshots(user, from, to);
+
+        assertThat(result.newGenres()).containsExactly("jazz");
+        assertThat(result.droppedGenres()).containsExactly("pop");
+    }
+
+    @Test
+    void compareSnapshots_resolvesNewAndDroppedArtistNamesViaArtistRepository() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate to = LocalDate.of(2026, 2, 1);
+        TasteSnapshot fromSnapshot = snapshotWithPreferences(from, List.of("known-id"), List.of());
+        TasteSnapshot toSnapshot = snapshotWithPreferences(to, List.of("new-id"), List.of());
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, from)).thenReturn(Optional.of(fromSnapshot));
+        when(tasteSnapshotRepository.findByUserAndSnapshotDate(user, to)).thenReturn(Optional.of(toSnapshot));
+        when(artistRepository.findBySpotifyArtistIdIn(List.of("new-id"))).thenReturn(List.of(new Artist("new-id", "New Artist")));
+        when(artistRepository.findBySpotifyArtistIdIn(List.of("known-id")))
+            .thenReturn(List.of(new Artist("known-id", "Known Artist")));
+
+        TasteComparisonDto result = service.compareSnapshots(user, from, to);
+
+        assertThat(result.newArtistNames()).containsExactly("New Artist");
+        assertThat(result.droppedArtistNames()).containsExactly("Known Artist");
+    }
+
+    private TasteSnapshot snapshotWithPreferences(LocalDate date, List<String> artistIds, List<String> genres) {
+        TasteSnapshot snapshot = new TasteSnapshot(user, date);
+        try {
+            snapshot.setPreferenceDataJson(new ObjectMapper().writeValueAsString(
+                java.util.Map.of("topArtistSpotifyIds", artistIds, "topGenres", genres)));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        return snapshot;
     }
 
     private void stubTopItems(List<Artist> artists, List<Track> tracks) {

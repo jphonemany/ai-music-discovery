@@ -2,7 +2,7 @@
 
 A full-stack app that analyzes a Spotify user's listening history, explains *why* it recommends what it recommends, and builds playlists from natural-language prompts. Portfolio project — see `docs/spotify-api-assessment.md` §4 for the Spotify Developer Policy considerations that shape how this is deployed.
 
-**Status: Stage 11 (Feedback & Personalization Loop) complete.** Login, data ingestion, a live "Taste DNA" profile, a Last.fm-powered recommendation feed with plain-language explanations, natural-language playlist generation, regenerating/saving playlists to Spotify, a playlist health analyzer, and now explicit recommendation feedback (like/dislike/already know it/too similar/too unfamiliar/more like this/less of this genre) that adjusts each user's own recommendation weights over time, all work end to end against a real Spotify account. See `docs/roadmap.md` for what's next (taste history & comparisons).
+**Status: Stage 12 (Taste History & Comparisons) complete.** Login, data ingestion, a live "Taste DNA" profile, a Last.fm-powered recommendation feed with plain-language explanations, natural-language playlist generation, regenerating/saving playlists to Spotify, a playlist health analyzer, recommendation feedback that personalizes each user's own recommendation weights, and now a taste history view that lets you compare your profile between any two of your own captured snapshots, all work end to end against a real Spotify account. See `docs/roadmap.md` for what's next (test suite hardening, caching, and metrics).
 
 ## Planning & design documents
 

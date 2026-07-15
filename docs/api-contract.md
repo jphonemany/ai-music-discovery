@@ -74,12 +74,12 @@ All endpoints are on the Spring Boot backend and return JSON. The Python recomme
 
 ## 8. Comparisons
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/comparisons/taste?from=short_term&to=long_term` | Short-term vs long-term diff. |
-| POST | `/api/comparisons/playlists` | Body: `{ playlistIdA, playlistIdB }`. |
-| POST | `/api/comparisons/artists` | Body: `{ artistIdA, artistIdB }`. |
-| GET | `/api/comparisons/snapshots?from={date}&to={date}` | Diff between two stored taste snapshots. |
+| Method | Path | Purpose | Status |
+|---|---|---|---|
+| GET | `/api/comparisons/snapshots?from={date}&to={date}` | Diff between two of the current user's own stored taste snapshots - score deltas plus new/dropped top genres and artist names. | ✅ Implemented (Stage 12) |
+| GET | `/api/comparisons/taste?from=short_term&to=long_term` | Short-term vs long-term diff. | Deferred - not yet built |
+| POST | `/api/comparisons/playlists` | Body: `{ playlistIdA, playlistIdB }`. | Deferred - not yet built |
+| POST | `/api/comparisons/artists` | Body: `{ artistIdA, artistIdB }`. | Deferred - not yet built |
 
 ## 9. Health/ops (added, not in original spec — needed for Stage 2 Docker wiring)
 
