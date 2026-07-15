@@ -9,6 +9,17 @@ def client():
     return LastFmClient(api_key="test-key")
 
 
+@pytest.fixture(autouse=True)
+def clear_lastfm_cache():
+    # Stage 13 added a class-level (cross-instance, cross-request) TTL cache
+    # to LastFmClient - without this, tests that reuse the same artist name
+    # with different mocked responses (e.g. "Seed Artist" below) would leak
+    # results between tests since the cache isn't request-scoped.
+    LastFmClient._cache.clear()
+    yield
+    LastFmClient._cache.clear()
+
+
 async def test_get_similar_artists_parses_response(httpx_mock):
     httpx_mock.add_response(json={
         "similarartists": {
@@ -77,3 +88,29 @@ async def test_get_listener_count_returns_none_when_missing(httpx_mock):
     result = await LastFmClient(api_key="test-key").get_listener_count("Some Artist")
 
     assert result is None
+
+
+async def test_get_similar_artists_second_call_for_the_same_artist_is_served_from_cache_not_a_new_request(httpx_mock):
+    httpx_mock.add_response(json={
+        "similarartists": {"artist": [{"name": "Artist A", "match": "0.9"}]}
+    })
+
+    first = await LastFmClient(api_key="test-key").get_similar_artists("Cached Artist")
+    # A fresh LastFmClient instance, same as every real request constructs -
+    # the cache must be shared at the class level, not per-instance, for this
+    # to actually help. Only one httpx_mock response was registered above, so
+    # a second real HTTP call here would fail the test with "no response registered".
+    second = await LastFmClient(api_key="test-key").get_similar_artists("Cached Artist")
+
+    assert first == second
+    assert len(first) == 1
+
+
+async def test_get_listener_count_caches_a_legitimate_none_result_too(httpx_mock):
+    httpx_mock.add_response(json={"artist": {}})
+
+    first = await LastFmClient(api_key="test-key").get_listener_count("No Stats Artist")
+    second = await LastFmClient(api_key="test-key").get_listener_count("No Stats Artist")
+
+    assert first is None
+    assert second is None

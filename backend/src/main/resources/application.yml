@@ -30,7 +30,10 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # metrics added Stage 13 - lets project-metrics.md pull real,
+        # measured http.server.requests latency (Micrometer, auto-populated
+        # by Spring Boot Actuator) instead of a fabricated benchmark number.
+        include: health,info,metrics
   endpoint:
     health:
       show-details: when-authorized

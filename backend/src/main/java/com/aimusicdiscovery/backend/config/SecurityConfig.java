@@ -3,6 +3,7 @@ package com.aimusicdiscovery.backend.config;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -12,6 +13,8 @@ import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import com.aimusicdiscovery.backend.security.LoginRateLimitFilter;
 
 /**
  * Session-cookie auth, not Spring Security's OAuth2Login autoconfig: the
@@ -35,6 +38,19 @@ public class SecurityConfig {
     @Bean
     public SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
+    }
+
+    /**
+     * Registered at the servlet-container level (not Spring Security's filter
+     * chain) so it runs regardless of the authorizeHttpRequests rules below -
+     * scoped by urlPatterns to just the login endpoint (see
+     * LoginRateLimitFilter's javadoc for why this one endpoint).
+     */
+    @Bean
+    public FilterRegistrationBean<LoginRateLimitFilter> loginRateLimitFilter() {
+        FilterRegistrationBean<LoginRateLimitFilter> registration = new FilterRegistrationBean<>(new LoginRateLimitFilter());
+        registration.addUrlPatterns("/api/auth/spotify/login");
+        return registration;
     }
 
     @Bean

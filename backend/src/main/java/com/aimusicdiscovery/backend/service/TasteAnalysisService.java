@@ -13,10 +13,13 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.aimusicdiscovery.backend.config.CacheConfig;
 import com.aimusicdiscovery.backend.dto.TasteComparisonDto;
 import com.aimusicdiscovery.backend.entity.Artist;
 import com.aimusicdiscovery.backend.entity.Genre;
@@ -60,7 +63,15 @@ public class TasteAnalysisService {
         this.objectMapper = objectMapper;
     }
 
-    /** GET /api/taste/profile: always computes fresh; captures today's snapshot the first time it's called each day. */
+    /**
+     * GET /api/taste/profile: captures today's snapshot the first time it's
+     * called each day. Cached per user for a bounded TTL (requirements.md's
+     * Performance NFR) - both this and genres() (GET /api/taste/genres) call
+     * getProfile(), and TasteDna.tsx fetches both on every page load, so the
+     * cache also collapses that same-page-load duplicate computation, not
+     * just repeat page loads.
+     */
+    @Cacheable(value = CacheConfig.TASTE_PROFILE_CACHE, key = "#user.id")
     @Transactional
     public TasteProfile getProfile(User user) {
         Computation computation = compute(user);
@@ -71,7 +82,12 @@ public class TasteAnalysisService {
         return computation.toProfile();
     }
 
-    /** POST /api/taste/snapshots: always (re)computes and upserts today's snapshot. */
+    /**
+     * POST /api/taste/snapshots: always (re)computes and upserts today's
+     * snapshot - evicts the cached profile so the next getProfile() call
+     * reflects it instead of serving a stale cached value until the TTL expires.
+     */
+    @CacheEvict(value = CacheConfig.TASTE_PROFILE_CACHE, key = "#user.id")
     @Transactional
     public TasteProfile forceSnapshot(User user) {
         Computation computation = compute(user);

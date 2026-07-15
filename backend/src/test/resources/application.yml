@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    # Dedicated database so repository tests never touch real dev/ingested
+    # data - same Postgres server/credentials as local dev (see backend/.env),
+    # just a different database name. Created once with:
+    #   docker exec ai-music-discovery-postgres-1 psql -U postgres -c "CREATE DATABASE ai_music_discovery_test;"
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/ai_music_discovery_test
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration

@@ -1,6 +1,7 @@
 package com.aimusicdiscovery.backend.config;
 
 import java.net.http.HttpClient;
+import java.time.Duration;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -11,10 +12,35 @@ import org.springframework.web.client.RestClient;
 @Configuration
 public class RestClientConfig {
 
+    // Found live in Stage 13's metrics-measurement exercise: neither RestClient
+    // bean here had ANY timeout configured, so a slow/hung upstream (the
+    // recommendation-service's first-ever request paid a one-time ~90s
+    // sentence-transformers model-load cost - now fixed with a startup
+    // warm-up, see recommendation-service's main.py) blocked the calling
+    // backend thread indefinitely instead of failing fast with a clear
+    // ApiException.
+    //
+    // CAVEAT (see docs/project-metrics.md for the full account): a real cold
+    // recommendation-generation request was later measured at 123s live,
+    // AFTER this 90s readTimeout was already configured - the request
+    // completed successfully rather than being aborted, meaning
+    // JdkClientHttpRequestFactory.setReadTimeout() is not enforcing an
+    // overall per-request duration cap the way its name implies here. Left
+    // in place since it's still a strict improvement over no timeout at all
+    // (it demonstrably fires for a genuinely unreachable host), but it is
+    // NOT a verified hard upper bound - do not rely on it as one without
+    // investigating the JDK HttpClient's own request-level .timeout()
+    // wiring first.
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(90);
+
     @Bean
     public RestClient spotifyAccountsRestClient() {
         return RestClient.builder()
             .baseUrl("https://accounts.spotify.com")
+            .requestFactory(timedRequestFactory(HttpClient.newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .build()))
             .build();
     }
 
@@ -32,7 +58,7 @@ public class RestClientConfig {
     public RestClient spotifyApiRestClient() {
         return RestClient.builder()
             .baseUrl("https://api.spotify.com/v1")
-            .requestFactory(new JdkClientHttpRequestFactory(http11Client()))
+            .requestFactory(timedRequestFactory(http11Client()))
             .build();
     }
 
@@ -51,13 +77,20 @@ public class RestClientConfig {
     ) {
         return RestClient.builder()
             .baseUrl(baseUrl)
-            .requestFactory(new JdkClientHttpRequestFactory(http11Client()))
+            .requestFactory(timedRequestFactory(http11Client()))
             .build();
     }
 
     private HttpClient http11Client() {
         return HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(CONNECT_TIMEOUT)
             .build();
+    }
+
+    private JdkClientHttpRequestFactory timedRequestFactory(HttpClient client) {
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(client);
+        factory.setReadTimeout(READ_TIMEOUT);
+        return factory;
     }
 }

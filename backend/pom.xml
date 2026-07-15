@@ -71,6 +71,20 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-web</artifactId>
 		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-cache</artifactId>
+		</dependency>
+		<!-- In-process cache with real TTL support (Stage 13) - Spring's
+		     built-in ConcurrentMapCacheManager has no expiry. Redis was
+		     considered and deliberately deferred (see recommendation-design.md
+		     and roadmap.md's Stage 13 notes): this is a single-instance
+		     deployment, so an in-process cache is proportionate and avoids
+		     adding new infrastructure for a personal-scale project. -->
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
 
 		<dependency>
 			<groupId>org.postgresql</groupId>

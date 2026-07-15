@@ -18,7 +18,7 @@ All endpoints are on the Spring Boot backend and return JSON. The Python recomme
 }
 ```
 
-- Error `code` values defined so far: `SPOTIFY_RATE_LIMITED`, `SPOTIFY_TOKEN_EXPIRED`, `SPOTIFY_SCOPE_MISSING`, `SPOTIFY_UPSTREAM_ERROR`, `RECOMMENDATION_SERVICE_UNAVAILABLE`, `INSUFFICIENT_DATA_FOR_CLUSTERING`, `INVALID_PROMPT`, `VALIDATION_ERROR`, `NOT_FOUND`, `UNAUTHORIZED`. Full mapping documented in Stage 13's error-handling doc as new cases are handled.
+- Error `code` values defined so far: `SPOTIFY_RATE_LIMITED`, `SPOTIFY_TOKEN_EXPIRED`, `SPOTIFY_SCOPE_MISSING`, `SPOTIFY_UPSTREAM_ERROR`, `RECOMMENDATION_SERVICE_UNAVAILABLE`, `INSUFFICIENT_DATA_FOR_CLUSTERING`, `INVALID_PROMPT`, `VALIDATION_ERROR`, `NOT_FOUND`, `UNAUTHORIZED`, `RATE_LIMITED` (this app's own per-IP limit on `/api/auth/spotify/login`, distinct from `SPOTIFY_RATE_LIMITED` which is Spotify's own upstream limit - see `docs/security-oauth.md`). This list is the actual, current mapping - error codes are added here as new cases are handled, not deferred to a separate doc.
 
 ## 2. Authentication
 

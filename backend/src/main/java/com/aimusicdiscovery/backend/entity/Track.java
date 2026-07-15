@@ -12,12 +12,20 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.BatchSize;
+
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+// BatchSize here (not on the association field - Hibernate 6 rejects that
+// for @ManyToOne) fixes the N+1 when a LAZY ListeningEvent.track proxy list
+// gets initialized (UserController.recentlyPlayed,
+// PlaylistAnalysisService's discovery-balance computation): loads up to 20
+// tracks per IN-query batch instead of one query per row.
 @Entity
 @Table(name = "tracks")
+@BatchSize(size = 20)
 @Getter
 @Setter
 @NoArgsConstructor

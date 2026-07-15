@@ -40,6 +40,14 @@ public class ListeningEvent {
     @JoinColumn(name = "user_id")
     private User user;
 
+    // LAZY: UserController.recentlyPlayed and PlaylistAnalysisService's
+    // discovery-balance computation each iterate a List<ListeningEvent>
+    // calling getTrack() per row - unbatched that's an N+1 (found in Stage 13
+    // query-optimization audit, same bug class as Artist.genres). The
+    // batching fix lives on Track itself (see Track.java) - Hibernate 6
+    // rejects @BatchSize on a @ManyToOne field directly ("Property 'track'
+    // may not be annotated '@BatchSize'"), it only accepts it at the target
+    // entity class level or on a collection.
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "track_id")
     private Track track;

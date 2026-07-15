@@ -7,6 +7,8 @@ of this module is the only place torch/sentence-transformers actually gets
 loaded into memory) since not every recommendation-service request needs it.
 """
 
+from functools import lru_cache
+
 import numpy as np
 
 _model = None
@@ -21,6 +23,16 @@ def _get_model():
     return _model
 
 
+# Cached (Stage 13): embedding a given string is a pure, deterministic
+# function of (text, model) and the model never changes at runtime, so
+# recomputing it for the same text is wasted GPU/CPU work. This is the
+# highest-signal caching win in the service - prompt_parser's embedding
+# fallback re-embeds the same 7 fixed mood descriptors on every single
+# lexicon-miss request, and repeated recommendation/playlist-analysis calls
+# for the same seed artists re-embed identical "{name} {tags}" strings.
+# Bounded (not unbounded) since arbitrary user prompt text also flows through
+# here and shouldn't grow this cache forever in a long-running process.
+@lru_cache(maxsize=2048)
 def embed_text(text: str) -> np.ndarray:
     model = _get_model()
     vector = model.encode(text, normalize_embeddings=True)

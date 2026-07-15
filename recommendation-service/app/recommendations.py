@@ -6,10 +6,11 @@ each candidate + each seed with Last.fm tags/listener counts (concurrently) ->
 score every candidate with the hybrid formula from scoring.py -> return the
 top N, most-similar-first.
 
-Bounds (MAX_SEED_ARTISTS, SIMILAR_PER_SEED, MAX_CANDIDATES) exist because this
-stage calls Last.fm synchronously with no caching (caching is explicitly
-Stage 13 scope) - keeping the fan-out small keeps a single request's latency
-in the single-digit seconds instead of tens of seconds.
+Bounds (MAX_SEED_ARTISTS, SIMILAR_PER_SEED, MAX_CANDIDATES) keep a single
+request's fan-out - and therefore latency - bounded even on a fully cold
+cache. LastFmClient itself gained a day-long TTL cache in Stage 13 (see
+lastfm_client.py), so repeat calls for the same artist across requests are
+cheap; these bounds are about the worst case, not the common case.
 """
 
 import asyncio
