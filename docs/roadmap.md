@@ -1,6 +1,6 @@
 # Development Roadmap
 
-Status: **All 14 stages complete.** Stage 14 shipped one genuine piece of previously-undelivered functionality (FR-14 account deletion, documented since Stage 1 but never built until now) plus deployment docs, a corrected architecture diagram, a demo script, resume bullets, and final README/license polish. 209 backend tests + 88 Python tests pass.
+Status: **All 14 stages complete.** Stage 14 shipped one genuine piece of previously-undelivered functionality (FR-14 account deletion, documented since Stage 1 but never built until now) plus deployment docs, a corrected architecture diagram, a demo script, and final README/license polish. 209 backend tests + 88 Python tests pass.
 
 | Stage | Covers | Status |
 |---|---|---|
@@ -17,7 +17,7 @@ Status: **All 14 stages complete.** Stage 14 shipped one genuine piece of previo
 | 11 | Feedback & personalization loop | ✅ Done |
 | 12 | Taste history & comparisons | ✅ Done |
 | 13 | Full test suite, caching, query optimization, metrics (`docs/project-metrics.md`) | ✅ Done |
-| 14 | Account deletion (FR-14), deployment docs, diagrams, demo script, resume bullets | ✅ Done |
+| 14 | Account deletion (FR-14), deployment docs, diagrams, demo script | ✅ Done |
 
 ## Adjustments locked in during Stage 1
 
@@ -175,6 +175,6 @@ Scope decision, made before writing any code (this stage covers five real sub-ar
 - **Docs corrected to match reality, not just added to**: `architecture.md`'s system diagram had drifted from the actual build in two places - it depicted ChromaDB as the embeddings vector store (planned in Stage 1, never actually needed once Stage 5+ showed plain numpy cosine similarity over small per-request candidate pools was sufficient) and a "JWT cookie" (the real implementation has always been a plain `HttpSession` cookie, see `security-oauth.md`). Rather than just noting the discrepancy, removed the actually-unused `chromadb` and `scikit-learn` dependencies from `requirements.txt`, the `chromadb` service/volume from `docker-compose.yml`, and the unused `chroma_persist_dir` config field - confirmed via grep that neither package is imported anywhere in `app/*.py` before removing them. `README.md`'s tech stack, directory structure, and "verifying it's wired up" walkthrough were all stale (the walkthrough only covered through Stage 5's features); rewritten to describe the actual current app. Also found and fixed a real gap while touching `.env.example`: `recommendation-service/.env.example` existed but still referenced the now-removed `CHROMA_PERSIST_DIR` - would have reproduced the exact "Extra inputs are not permitted" crash from Stage 13's live debugging for anyone who copied it fresh.
 - **Deployment docs**: added a real `## 4. Deployment` section to `architecture.md` (previously one thin paragraph) covering local/dev, *why* this project isn't deployed to a public URL (Spotify Development Mode's 25-user cap applies regardless of hosting - see `spotify-api-assessment.md` §4), and what a real deployment would require (managed Postgres, `SESSION_COOKIE_SECURE=true`, a shared session/rate-limit store the moment there's more than one backend instance, a `/health`-gated rollout given the recommendation-service's model-warm-up cost from Stage 13).
 - **Rendered architecture diagram**: `docs/architecture-diagram.svg`, corrected to match the same as-built architecture (no ChromaDB, session cookie not JWT).
-- **Demo script and resume bullets**: `docs/demo-script.md` (a ~6-8 minute guided walkthrough, deliberately opening with the Spotify-deprecation discovery rather than a feature list, and closing with process/rigor rather than just the product) and `docs/resume-bullets.md` (full/condensed/one-liner variants, numbers pulled from the actual final test counts and metrics rather than estimated).
+- **Demo script**: `docs/demo-script.md` (a ~6-8 minute guided walkthrough, deliberately opening with the Spotify-deprecation discovery rather than a feature list, and closing with process/rigor rather than just the product).
 - **License**: MIT, added as `LICENSE` - straightforward choice for a personal portfolio project with no other constraint pointing elsewhere.
 - Test count: 209 backend (up from 207 - `UserControllerTest` gains 2 delete-account cases) + 88 Python (unchanged - Stage 14 touched no Python application logic, only removed two unused dependencies).

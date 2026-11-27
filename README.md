@@ -18,7 +18,6 @@ A full-stack app that analyzes a Spotify user's listening history, explains *why
 | [`docs/roadmap.md`](docs/roadmap.md) | 14-stage build plan, what changed from the original spec, and per-stage notes on real bugs/gotchas hit along the way. |
 | [`docs/project-metrics.md`](docs/project-metrics.md) | Real, Actuator-measured latency and caching numbers - not benchmark estimates. |
 | [`docs/demo-script.md`](docs/demo-script.md) | A guided walkthrough for presenting the project live. |
-| [`docs/resume-bullets.md`](docs/resume-bullets.md) | Draft resume/portfolio bullets summarizing the project. |
 
 ## Technology stack
 
@@ -53,8 +52,7 @@ ai-music-discovery/
     ├── security-oauth.md
     ├── roadmap.md
     ├── project-metrics.md   # Added in Stage 13
-    ├── demo-script.md       # Added in Stage 14
-    └── resume-bullets.md    # Added in Stage 14
+    └── demo-script.md       # Added in Stage 14
 ```
 
 ## Local setup
