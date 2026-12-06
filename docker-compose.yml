@@ -1,3 +1,8 @@
+# Every published port is bound to 127.0.0.1 (this computer only). A bare
+# "5432:5432" makes Docker listen on ALL network interfaces, so anyone on the
+# same Wi-Fi could connect to Postgres with the default password, or call the
+# recommendation service / Ollama directly - none of which have their own login.
+# Containers still reach each other over Docker's internal network.
 services:
   postgres:
     image: postgres:16-alpine
@@ -6,7 +11,7 @@ services:
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -23,7 +28,7 @@ services:
       LASTFM_API_KEY: ${LASTFM_API_KEY:-}
       MUSICBRAINZ_USER_AGENT: ${MUSICBRAINZ_USER_AGENT:-ai-music-discovery/0.1}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   backend:
     build: ./backend
@@ -43,8 +48,9 @@ services:
       SPOTIFY_REDIRECT_URI: ${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:8080/api/auth/spotify/callback}
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:8000
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,7 +64,7 @@ services:
       # the session cookie set on that host is actually sent on later API calls.
       VITE_API_BASE_URL: http://127.0.0.1:8080
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     depends_on:
       - backend
 
@@ -66,7 +72,7 @@ services:
     image: ollama/ollama:latest
     profiles: ["ollama"]
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama-data:/root/.ollama
 

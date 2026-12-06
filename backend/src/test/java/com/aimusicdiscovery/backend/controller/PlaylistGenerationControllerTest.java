@@ -2,6 +2,8 @@ package com.aimusicdiscovery.backend.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -106,6 +108,44 @@ class PlaylistGenerationControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"prompt\":\"something happy\",\"controls\":{\"discoveryLevel\":0.8,\"length\":5}}"))
             .andExpect(status().isOk());
+    }
+
+    @Test
+    void generate_rejectsOutOfRangeControlsAndPromptsBeforeDoingAnyWork() throws Exception {
+        when(currentUserService.require()).thenReturn(user());
+        String longPrompt = "x".repeat(501);
+        String[] badBodies = {
+            "{\"prompt\":\"chill\",\"controls\":{\"length\":-1}}",       // the "order -1 items" trick
+            "{\"prompt\":\"chill\",\"controls\":{\"length\":100000}}",   // one Spotify search per candidate
+            "{\"prompt\":\"chill\",\"controls\":{\"discoveryLevel\":5}}",
+            "{\"prompt\":\"chill\",\"controls\":{\"familiarity\":-0.5}}",
+            "{\"prompt\":\"   \"}",
+            "{}",
+            "{\"prompt\":\"" + longPrompt + "\"}",
+            "{\"prompt\": [1, 2]}"
+        };
+        for (String body : badBodies) {
+            mockMvc.perform(post("/api/playlists/generate")
+                    .with(authentication(AUTH))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
+        verify(playlistGenerationService, never()).generatePreview(any(), any(), any());
+    }
+
+    @Test
+    void saveToSpotify_withoutPreviewId_isRejected() throws Exception {
+        when(currentUserService.require()).thenReturn(user());
+
+        mockMvc.perform(post("/api/playlists/save-to-spotify")
+                .with(authentication(AUTH))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+            .andExpect(status().isBadRequest());
+
+        verify(playlistGenerationService, never()).saveToSpotify(any(), any());
     }
 
     @Test

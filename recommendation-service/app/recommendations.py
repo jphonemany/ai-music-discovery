@@ -17,7 +17,7 @@ import asyncio
 import dataclasses
 import logging
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.embeddings import centroid, cosine_similarity, embed_artist
 from app.lastfm_client import LastFmClient
@@ -50,7 +50,8 @@ class RankRequest(BaseModel):
     seed_artists: list[SeedArtist]
     known_artist_names: list[str]
     weights: Weights
-    limit: int = 20
+    # Bounded: the backend runs one Spotify search per returned candidate.
+    limit: int = Field(default=20, ge=1, le=100)
     # NL playlist generation only (recommendation-design.md §5) - absent for
     # plain Stage 6/7 recommendation-feed requests.
     preferences: PlaylistPreferences | None = None

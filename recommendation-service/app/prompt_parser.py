@@ -14,7 +14,7 @@ Ollama down.
 import json
 import logging
 
-from pydantic import BaseModel, ValidationError, computed_field
+from pydantic import BaseModel, ValidationError, computed_field, field_validator
 
 from app.embeddings import cosine_similarity, embed_text
 from app.ollama_client import OllamaClient
@@ -101,12 +101,55 @@ _DISCOVERY_KEYWORDS = ["discover", "new music", "something different", "never he
 _FAMILIAR_KEYWORDS = ["familiar", "favorites", "favourite", "stuff i know", "old"]
 
 
+_ALLOWED_MOODS = frozenset(_MOOD_DESCRIPTORS)
+_ALLOWED_ENERGY = frozenset({"low", "medium", "high"})
+_ALLOWED_VOCALS = frozenset(label for _, label in _VOCAL_KEYWORDS)
+_MAX_GENRES = 10
+_MAX_GENRE_LENGTH = 40
+
+
 class PlaylistPreferences(BaseModel):
+    """Parsed playlist preferences.
+
+    The Ollama tier fills this from LLM output, and the user's prompt is part of
+    that LLM input, so the output is untrusted (prompt injection). The validators
+    below keep every field inside the vocabulary the rest of the pipeline expects
+    instead of trusting whatever the model returned.
+    """
+
     mood: str | None = None
     energy: str | None = None
     genres: list[str] = []
     vocal_preference: str | None = None
     novelty_level: float = 0.5
+
+    @field_validator("mood", mode="before")
+    @classmethod
+    def _known_mood(cls, value):
+        return value if isinstance(value, str) and value in _ALLOWED_MOODS else None
+
+    @field_validator("energy", mode="before")
+    @classmethod
+    def _known_energy(cls, value):
+        return value if isinstance(value, str) and value in _ALLOWED_ENERGY else None
+
+    @field_validator("vocal_preference", mode="before")
+    @classmethod
+    def _known_vocals(cls, value):
+        return value if isinstance(value, str) and value in _ALLOWED_VOCALS else None
+
+    @field_validator("genres", mode="before")
+    @classmethod
+    def _short_genre_list(cls, value):
+        if not isinstance(value, list):
+            return []
+        cleaned = [g.strip().lower() for g in value if isinstance(g, str) and 0 < len(g.strip()) <= _MAX_GENRE_LENGTH]
+        return cleaned[:_MAX_GENRES]
+
+    @field_validator("novelty_level")
+    @classmethod
+    def _clamp_novelty(cls, value: float) -> float:
+        return min(1.0, max(0.0, value))
 
     @computed_field
     @property
