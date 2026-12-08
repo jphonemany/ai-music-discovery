@@ -1,5 +1,7 @@
 package com.aimusicdiscovery.backend.controller;
 
+import jakarta.validation.Valid;
+
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -29,7 +31,7 @@ public class PlaylistGenerationController {
     }
 
     @PostMapping("/api/playlists/generate")
-    public PlaylistPreviewDto generate(@RequestBody PlaylistGenerateRequestDto request) {
+    public PlaylistPreviewDto generate(@Valid @RequestBody PlaylistGenerateRequestDto request) {
         User user = currentUserService.require();
         return playlistGenerationService.generatePreview(user, request.prompt(), request.controls());
     }
@@ -43,7 +45,7 @@ public class PlaylistGenerationController {
     }
 
     @PostMapping("/api/playlists/save-to-spotify")
-    public PlaylistSummaryDto saveToSpotify(@RequestBody SaveToSpotifyRequestDto request) {
+    public PlaylistSummaryDto saveToSpotify(@Valid @RequestBody SaveToSpotifyRequestDto request) {
         User user = currentUserService.require();
         return playlistGenerationService.saveToSpotify(user, request.previewId());
     }

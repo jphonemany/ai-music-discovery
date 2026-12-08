@@ -3,7 +3,7 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.embeddings import embed_text
@@ -42,7 +42,7 @@ app = FastAPI(
 
 
 class PromptParseRequest(BaseModel):
-    prompt: str
+    prompt: str = Field(min_length=1, max_length=1000)
 
 
 @app.get("/health")

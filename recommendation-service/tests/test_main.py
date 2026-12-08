@@ -85,3 +85,24 @@ def test_parse_prompt_route_returns_a_well_shaped_preferences_response():
     assert set(["mood", "energy", "genres", "vocal_preference", "novelty_level", "familiarity_level"]) <= set(body.keys())
     assert isinstance(body["genres"], list)
     assert 0.0 <= body["novelty_level"] <= 1.0
+
+
+def test_rank_recommendations_route_rejects_out_of_range_limit():
+    # Negative limits used to slice candidates off the end; huge ones meant one
+    # Spotify search per candidate in the backend.
+    body = {
+        "seed_artists": [],
+        "known_artist_names": [],
+        "weights": {
+            "similarity_weight": 0.35, "taste_weight": 0.30, "discovery_weight": 0.15,
+            "popularity_weight": 0.10, "repetition_weight": 0.10,
+        },
+    }
+    for limit in (-1, 0, 100000):
+        response = client.post("/recommendations/rank", json={**body, "limit": limit})
+        assert response.status_code == 422, limit
+
+
+def test_parse_prompt_route_rejects_empty_and_oversized_prompts():
+    assert client.post("/prompt/parse", json={"prompt": ""}).status_code == 422
+    assert client.post("/prompt/parse", json={"prompt": "x" * 1001}).status_code == 422

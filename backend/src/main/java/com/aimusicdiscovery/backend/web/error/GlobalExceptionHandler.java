@@ -4,6 +4,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -28,6 +31,25 @@ public class GlobalExceptionHandler {
         }
         ApiError body = ApiError.of(ex.getStatus().value(), ex.getCode(), ex.getMessage(), ex.getRetryAfterSeconds());
         return ResponseEntity.status(ex.getStatus()).body(body);
+    }
+
+    /** Bean-validation failures (@Valid request bodies) are client errors, not 500s. */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException ex) {
+        FieldError first = ex.getBindingResult().getFieldError();
+        String message = first == null
+            ? "The request is invalid."
+            : first.getField() + ": " + first.getDefaultMessage();
+        log.info("Rejected invalid request: {}", message);
+        return ResponseEntity.badRequest().body(ApiError.of(HttpStatus.BAD_REQUEST.value(), "VALIDATION_ERROR", message));
+    }
+
+    /** Malformed or wrongly-typed JSON bodies. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleUnreadable(HttpMessageNotReadableException ex) {
+        log.info("Rejected unreadable request body: {}", ex.getMostSpecificCause().getMessage());
+        return ResponseEntity.badRequest().body(
+            ApiError.of(HttpStatus.BAD_REQUEST.value(), "VALIDATION_ERROR", "The request body is not valid JSON for this endpoint."));
     }
 
     @ExceptionHandler(Exception.class)

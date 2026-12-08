@@ -8,10 +8,14 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import jakarta.servlet.http.Cookie;
 
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +35,7 @@ import com.aimusicdiscovery.backend.config.SecurityConfig;
 import com.aimusicdiscovery.backend.entity.User;
 import com.aimusicdiscovery.backend.repository.UserRepository;
 import com.aimusicdiscovery.backend.service.SpotifyOAuthService;
+import com.aimusicdiscovery.backend.service.SpotifyOAuthService.AuthorizationStart;
 import com.aimusicdiscovery.backend.web.error.ApiException;
 
 @WebMvcTest(controllers = AuthController.class)
@@ -51,13 +56,47 @@ class AuthControllerTest {
     private UserRepository userRepository;
 
     @Test
-    void login_redirectsToSpotifyAuthorizeUrl() throws Exception {
-        when(spotifyOAuthService.buildAuthorizeUrl())
-            .thenReturn("https://accounts.spotify.com/authorize?client_id=abc&state=xyz");
+    void login_redirectsToSpotifyAuthorizeUrlAndPinsStateToThisBrowser() throws Exception {
+        when(spotifyOAuthService.startAuthorization()).thenReturn(new AuthorizationStart(
+            "https://accounts.spotify.com/authorize?client_id=abc&state=xyz", "xyz"));
 
         mockMvc.perform(get("/api/auth/spotify/login"))
             .andExpect(status().isFound())
-            .andExpect(header().string("Location", "https://accounts.spotify.com/authorize?client_id=abc&state=xyz"));
+            .andExpect(header().string("Location", "https://accounts.spotify.com/authorize?client_id=abc&state=xyz"))
+            .andExpect(header().string("Set-Cookie", allOf(
+                containsString("oauth_state=xyz"), containsString("HttpOnly"),
+                containsString("SameSite=Lax"), containsString("Path=/api/auth/spotify"))));
+    }
+
+    @Test
+    void callback_withoutStateCookie_isRejectedWithoutCallingService() throws Exception {
+        // An attacker's finished callback link, opened in the victim's browser (login CSRF).
+        mockMvc.perform(get("/api/auth/spotify/callback")
+                .param("code", "attacker-code")
+                .param("state", "attacker-state"))
+            .andExpect(status().isFound())
+            .andExpect(header().string("Location", "http://127.0.0.1:5173/login?authError=oauth_state_invalid"));
+
+        verify(spotifyOAuthService, never()).handleCallback(anyString(), anyString());
+    }
+
+    @Test
+    void callback_withStateCookieFromADifferentLogin_isRejectedWithoutCallingService() throws Exception {
+        mockMvc.perform(get("/api/auth/spotify/callback")
+                .param("code", "attacker-code")
+                .param("state", "attacker-state")
+                .cookie(new Cookie("oauth_state", "victims-own-state")))
+            .andExpect(status().isFound())
+            .andExpect(header().string("Location", "http://127.0.0.1:5173/login?authError=oauth_state_invalid"));
+
+        verify(spotifyOAuthService, never()).handleCallback(anyString(), anyString());
+    }
+
+    @Test
+    void callback_withUnexpectedErrorValue_doesNotReflectIt() throws Exception {
+        mockMvc.perform(get("/api/auth/spotify/callback").param("error", "x&next=https://evil.example"))
+            .andExpect(status().isFound())
+            .andExpect(header().string("Location", "http://127.0.0.1:5173/login?authError=spotify_error"));
     }
 
     @Test
@@ -77,7 +116,8 @@ class AuthControllerTest {
 
         mockMvc.perform(get("/api/auth/spotify/callback")
                 .param("code", "good-code")
-                .param("state", "good-state"))
+                .param("state", "good-state")
+                .cookie(new Cookie("oauth_state", "good-state")))
             .andExpect(status().isFound())
             .andExpect(header().string("Location", "http://127.0.0.1:5173/"));
     }
@@ -89,7 +129,8 @@ class AuthControllerTest {
 
         mockMvc.perform(get("/api/auth/spotify/callback")
                 .param("code", "some-code")
-                .param("state", "bad-state"))
+                .param("state", "bad-state")
+                .cookie(new Cookie("oauth_state", "bad-state")))
             .andExpect(status().isFound())
             .andExpect(header().string("Location", "http://127.0.0.1:5173/login?authError=oauth_state_invalid"));
     }
