@@ -49,7 +49,7 @@ Spotify's [Developer Policy](https://developer.spotify.com/policy), Section III,
 
 Taken literally, this text has no stated exception for personal, non-commercial, Development-Mode use — and this project's taste-profile scoring, clustering, and embeddings are exactly "derived metrics" / "user profiles." In practice, a very large number of public "taste analyzer" projects operate this way in Development Mode, and Spotify's own `top-artists`/`top-tracks`/`recently-played` endpoints exist specifically to enable personalization features in third-party apps. Enforcement has historically targeted bulk scraping, ad-profiling, and generative-model training on catalog content — not a single developer's revocable personal dashboard.
 
-**Decision for this project (confirmed with the project owner):** proceed with the full design, but:
+**Decision for this project:** proceed with the full design, but:
 - Keep the Spotify app in **Development Mode** (≤25 explicitly authorized users), never request Extended Quota / public distribution without re-reading this policy first.
 - Document prominently in the README and in-app privacy notice that this is a personal portfolio/demo project, not a distributed product, data stays local to the user's own deployment, and access is revocable at any time via Spotify's account settings.
 - Never resell, publish in aggregate, or expose derived per-user profiles about anyone other than the authenticated user themselves.
